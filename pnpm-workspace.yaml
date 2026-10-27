@@ -1,0 +1,8 @@
+# better-sqlite3 的 install 按「当前 Node」编译。Node 24 没有预编译包，
+# node-gyp 9 在 Python 3.12+ 上还会因为没有 distutils 失败。
+# Electron 用的二进制由 postinstall 里的 electron-builder 下载，不依赖本机 Python。
+allowBuilds:
+  better-sqlite3: false
+  electron: true
+  esbuild: true
+  lzma-native: true
