@@ -13,6 +13,14 @@ const MIGRATED_PAGE_NUMBER_OFF_KEY = 'migrated_page_number_off'
 const MIN_CHARS = 20
 const MAX_CHARS = 120
 
+/**
+ * In-memory cache keyed by the active SQLite Database instance so hot-path
+ * reads (e.g. every page turn render) avoid repeated SQLite queries + JSON.parse,
+ * while tests that swap DB via _setDbForTesting automatically miss cache.
+ */
+let cachedDb: ReturnType<typeof getDb> | null = null
+let cachedSettings: AppSettings | null = null
+
 function defaultSettings(): AppSettings {
   return { ...DEFAULT_APP_SETTINGS, watchedFolder: null }
 }
@@ -58,6 +66,9 @@ export function getSettingsOrDefault(): AppSettings {
 
 export function getSettings(): AppSettings {
   const d = getDb()
+  if (cachedSettings && cachedDb === d) {
+    return { ...cachedSettings }
+  }
   const row = d.prepare('SELECT value FROM settings WHERE key = ?').get(SETTINGS_KEY) as
     | { value: string }
     | undefined
@@ -72,7 +83,10 @@ export function getSettings(): AppSettings {
       settings = defaultSettings()
     }
   }
-  return migratePageNumberOff(settings)
+  const migrated = migratePageNumberOff(settings)
+  cachedDb = d
+  cachedSettings = migrated
+  return { ...migrated }
 }
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {
@@ -95,7 +109,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   ).run(SETTINGS_KEY, JSON.stringify(merged))
-  return merged
+  cachedDb = d
+  cachedSettings = merged
+  return { ...merged }
 }
 
 export function resetSettings(): AppSettings {
@@ -105,7 +121,9 @@ export function resetSettings(): AppSettings {
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`
   ).run(SETTINGS_KEY, JSON.stringify(fresh))
-  return fresh
+  cachedDb = d
+  cachedSettings = fresh
+  return { ...fresh }
 }
 
 function migrateHotkey(

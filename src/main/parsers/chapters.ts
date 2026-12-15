@@ -87,29 +87,29 @@ const PATTERNS: PatternSet[] = [
  * both fire on "【第一章】"), the higher-priority match wins.
  */
 export function detectChapters(text: string): ChapterMatch[] {
-  const accepted: Array<{ offset: number; length: number; raw: string; patternId: string }> = []
+  const candidates: Array<{
+    offset: number
+    length: number
+    raw: string
+    patternIndex: number
+  }> = []
 
-  for (const pattern of PATTERNS) {
+  for (let pIdx = 0; pIdx < PATTERNS.length; pIdx++) {
+    const pattern = PATTERNS[pIdx]
     // matchAll requires the 'g' flag for non-zero-length iteration.
     const globalRegex = new RegExp(pattern.regex.source, pattern.regex.flags + 'g')
     for (const m of text.matchAll(globalRegex)) {
       if (m.index === undefined) continue
-      // Skip if a higher-priority pattern already accepted a match
-      // within 4 chars of this position.
-      const overlaps = accepted.some(
-        (a) => Math.abs(a.offset - m.index!) <= 4
-      )
-      if (overlaps) continue
-      accepted.push({
+      candidates.push({
         offset: m.index,
         length: m[0].length,
         raw: m[0],
-        patternId: pattern.id
+        patternIndex: pIdx
       })
     }
   }
 
-  if (accepted.length === 0) {
+  if (candidates.length === 0) {
     return [
       {
         index: 0,
@@ -119,17 +119,22 @@ export function detectChapters(text: string): ChapterMatch[] {
     ]
   }
 
-  // Final pass: sort by offset and dedupe very close matches (keep first).
-  accepted.sort((a, b) => a.offset - b.offset)
-  const deduped: typeof accepted = []
-  for (const m of accepted) {
-    if (deduped.length === 0 || m.offset - deduped[deduped.length - 1].offset > 4) {
+  // Sort by offset ascending, then higher-priority pattern first.
+  // Linear pass replaces O(M^2) overlap scans on multi-thousand-chapter novels.
+  candidates.sort((a, b) => a.offset - b.offset || a.patternIndex - b.patternIndex)
+  const deduped: typeof candidates = []
+  for (const m of candidates) {
+    const prev = deduped[deduped.length - 1]
+    if (!prev || m.offset - prev.offset > 4) {
       deduped.push(m)
+    } else if (m.patternIndex < prev.patternIndex) {
+      // Higher-priority pattern wins within the 4-char overlap window.
+      deduped[deduped.length - 1] = m
     }
   }
 
   const chapters = deduped.map((m, i) => {
-    const pattern = PATTERNS.find((p) => p.id === m.patternId)!
+    const pattern = PATTERNS[m.patternIndex]
     return {
       index: i,
       title: pattern.clean(m.raw),

@@ -24,11 +24,13 @@ export async function importPaths(paths: string[]): Promise<ImportResult> {
         failed.push({ path: filePath, reason: '已在书架' })
         continue
       }
-      const parsed = await parseTxtFile(filePath, undefined, getSettings().preferredEncoding)
+      const parsed = await parseTxtFile(filePath, undefined, getSettings().preferredEncoding, {
+        includeContent: false
+      })
       const inserted = insertBook({
         title: parsed.title || basename(filePath).replace(/\.txt$/i, ''),
         filePath,
-        fileSize: 0,
+        fileSize: parsed.fileSize,
         encoding: parsed.encoding,
         chapterCount: parsed.chapters.length,
         totalChars: parsed.totalChars,

@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.4.3)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,17 +18,32 @@ env:
   CSC_IDENTITY_AUTO_DISCOVERY: false
 
 jobs:
-  build:
-    runs-on: macos-latest
+  release:
+    name: Build & Publish macOS Release
+    runs-on: macos-15
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set version from tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Resolve release tag
+        id: meta
         shell: bash
         run: |
-          export VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Sync version to package.json
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
           node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.VERSION;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
 
       - name: Setup pnpm
@@ -46,32 +66,64 @@ jobs:
       - name: Verify Electron
         run: pnpm exec electron --version
 
+      - name: Typecheck & unit tests
+        run: |
+          pnpm typecheck
+          pnpm test
+
       - name: Build app
         run: pnpm build
 
-      - name: Package
+      - name: Package macOS DMG
         run: pnpm exec electron-builder --mac --arm64 --config electron-builder.yml --publish never
 
-      - name: Upload artifact
+      - name: Prepare release artifacts & SHA256SUMS
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp "release/${VERSION}/WorkThief-Mac.dmg" "dist/WorkThief-Mac.dmg"
+          (cd dist && shasum -a 256 WorkThief-Mac.dmg > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-mac
-          path: |
-            release/**/*.dmg
+          path: dist/*
           if-no-files-found: error
 
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          {
+            echo "## WorkThief ${TAG}"
+            echo ""
+            echo "轻量级 macOS 菜单栏摸鱼看小说工具（Apple Silicon arm64，通过系统菜单栏标题纯文本展示）。"
+            echo ""
+            echo "### 下载与安装"
+            echo "1. 下载下方 \`WorkThief-Mac.dmg\`"
+            echo "2. 打开 DMG，将 \`WorkThief.app\` 拖入 \`Applications\` 文件夹"
+            echo "3. 首次打开若提示“无法验证开发者”（开源未公证应用），请在终端执行一次："
+            echo '```bash'
+            echo 'xattr -cr /Applications/WorkThief.app'
+            echo '```'
+            echo "或在 Finder 中右键点击 \`WorkThief.app\` → 选择「打开」。"
+            echo "4. 如需使用全局快捷键，请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 \`WorkThief\`。"
+          } > release-notes.md
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: dist/**/*
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              dist/WorkThief-Mac.dmg \
+              dist/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              dist/WorkThief-Mac.dmg \
+              dist/SHA256SUMS.txt \
+              --title "WorkThief ${TAG}" \
+              --notes-file release-notes.md
+          fi

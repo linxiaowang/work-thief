@@ -6,12 +6,10 @@ import {
   truncateForMenuBar,
   MENU_BAR_TITLE_MAX,
   MENU_BAR_TITLE_RETRY,
-  MENU_BAR_DISPLAY_MAX,
   buildPageSuffix,
   bodyMaxForSuffix,
   composeReadingTitle,
   resolveEffectiveCharsPerPage,
-  menuBarDisplayUnits,
   readingTitleFitsMenuBar,
   menuBarTitleSuffix,
   maxBodyCharsForDisplay,
@@ -46,9 +44,13 @@ describe('buildPageSuffix + bodyMax + composeReadingTitle', () => {
     expect(buildPageSuffix(0, 5, { showPageNumber: false, isLast: false })).toBe('')
   })
 
-  it('menuBarTitleSuffix keeps page# in tooltip when showPageNumber', () => {
-    expect(menuBarTitleSuffix(6964, 24915, { showPageNumber: true, isLast: false })).toBe('')
-    expect(menuBarTitleSuffix(24914, 24915, { showPageNumber: true, isLast: true })).toBe('·完')
+  it('menuBarTitleSuffix respects showPageNumber and isLast', () => {
+    expect(menuBarTitleSuffix(6964, 24915, { showPageNumber: true, isLast: false })).toBe(
+      '·6965/24915'
+    )
+    expect(menuBarTitleSuffix(24914, 24915, { showPageNumber: true, isLast: true })).toBe(
+      '·24915/24915·完'
+    )
     expect(menuBarTitleSuffix(2, 120, { showPageNumber: false, isLast: false })).toBe('')
     expect(menuBarTitleSuffix(119, 120, { showPageNumber: false, isLast: true })).toBe('·完')
   })
@@ -63,7 +65,7 @@ describe('buildPageSuffix + bodyMax + composeReadingTitle', () => {
   it('with showPageNumber, effective chars uses adaptive width up to settings cap', () => {
     const reading = '甲'.repeat(5000)
     const effective = resolveEffectiveCharsPerPage(reading.length, 80, true, 44)
-    expect(effective).toBeGreaterThanOrEqual(18)
+    expect(effective).toBeGreaterThanOrEqual(10)
     expect(effective).toBeLessThanOrEqual(80)
   })
 

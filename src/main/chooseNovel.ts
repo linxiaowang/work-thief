@@ -21,6 +21,7 @@ export async function chooseNovel(parent?: BrowserWindow | null): Promise<number
 
   const filePath = result.filePaths[0]
   let book = getBookByPath(filePath)
+  let freshlyImported = false
   if (!book) {
     const imported = await importPaths([filePath])
     if (imported.imported === 0) {
@@ -29,11 +30,12 @@ export async function chooseNovel(parent?: BrowserWindow | null): Promise<number
       return null
     }
     book = getBookByPath(filePath)
+    freshlyImported = true
   }
   if (!book) return null
 
   touchBookOpened(book.id)
-  await switchToBook(book.id)
+  await switchToBook(book.id, { skipChapterRefresh: freshlyImported })
   return book.id
 }
 

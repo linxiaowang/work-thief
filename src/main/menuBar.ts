@@ -1,5 +1,6 @@
 import { Tray, nativeImage } from 'electron'
-import { getBook, updateBookParseMeta } from './db/books'
+import type { Chapter } from '@shared/types'
+import { getBook, listBooks, deleteBook, updateBookParseMeta } from './db/books'
 import { listChapters, getChapter, replaceChapters } from './db/chapters'
 import { getProgress, upsertProgress } from './db/progress'
 import { getSettings, getSettingsOrDefault } from './db/settings'
@@ -15,7 +16,6 @@ import {
   truncateForMenuBar,
   MENU_BAR_TITLE_MAX,
   MENU_BAR_TITLE_RETRY,
-  buildPageSuffix,
   composeReadingTitle,
   resolveEffectiveCharsPerPage,
   menuBarTitleSuffix,
@@ -54,15 +54,21 @@ const EMPTY_HINT = 'WorkThief · 选 txt'
 const PERSIST_DEBOUNCE_MS = 800
 /** Left-click / nextPage debounce so one physical click ≠ two page turns. */
 const NEXT_PAGE_DEBOUNCE_MS = 80
+const AUTO_PAGE_INTERVAL_MS = 6000
 
 let tray: Tray | null = null
 let state: MenuBarState | null = null
 let cachedPages: string[] = []
 let cachedBookText: string | null = null
 let cachedBookKey: string | null = null
+let cachedChapters: Chapter[] = []
+let cachedChaptersBookId: number | null = null
+let cachedEffectiveChars = 20
 let cachedMenuBarDisplayUnits: number = MENU_BAR_DISPLAY_FALLBACK
 let onNeedChooseNovel: (() => void) | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let disguiseClockTimer: ReturnType<typeof setTimeout> | null = null
+let autoPageTimer: ReturnType<typeof setInterval> | null = null
 let onRightClickMenu: (() => void) | null = null
 let lastNextPageAt = 0
 
@@ -126,6 +132,8 @@ export function setState(newState: MenuBarState): void {
     cachedBookText = null
     cachedPages = []
     cachedBookKey = null
+    cachedChapters = []
+    cachedChaptersBookId = null
   }
   render()
   schedulePersistProgress()
@@ -134,9 +142,16 @@ export function setState(newState: MenuBarState): void {
 export function render(): void {
   if (!tray || !state) return
   if (state.hidden) {
-    setTrayTitle(resolveDisguiseText())
+    const raw = getSettingsOrDefault().moyuText?.trim() ?? ''
+    setTrayTitle(resolveDisguiseText(raw))
+    if (!raw) {
+      scheduleDisguiseClock()
+    } else {
+      stopDisguiseClock()
+    }
     return
   }
+  stopDisguiseClock()
   if (state.bookId < 0) {
     setTrayTitle(EMPTY_HINT)
     return
@@ -165,8 +180,8 @@ export function render(): void {
 }
 
 /** Boss disguise: custom moyu_text, or current HH:mm when empty. */
-export function resolveDisguiseText(): string {
-  const raw = getSettingsOrDefault().moyuText?.trim() ?? ''
+export function resolveDisguiseText(trimmedMoyuText?: string): string {
+  const raw = trimmedMoyuText !== undefined ? trimmedMoyuText : (getSettingsOrDefault().moyuText?.trim() ?? '')
   if (raw) return raw
   const now = new Date()
   const hh = String(now.getHours()).padStart(2, '0')
@@ -174,13 +189,63 @@ export function resolveDisguiseText(): string {
   return `${hh}:${mm}`
 }
 
+/** Schedule a minute-aligned refresh while showing HH:mm disguise clock. */
+function scheduleDisguiseClock(): void {
+  stopDisguiseClock()
+  const now = Date.now()
+  const msUntilNextMinute = 60_000 - (now % 60_000) + 50
+  disguiseClockTimer = setTimeout(() => {
+    disguiseClockTimer = null
+    if (state?.hidden) {
+      render()
+    }
+  }, msUntilNextMinute)
+}
+
+export function stopDisguiseClock(): void {
+  if (disguiseClockTimer) {
+    clearTimeout(disguiseClockTimer)
+    disguiseClockTimer = null
+  }
+}
+
+export function isAutoPageEnabled(): boolean {
+  return autoPageTimer !== null
+}
+
+export function stopAutoPage(): void {
+  if (autoPageTimer) {
+    clearInterval(autoPageTimer)
+    autoPageTimer = null
+  }
+}
+
+export function toggleAutoPage(): boolean {
+  if (autoPageTimer) {
+    stopAutoPage()
+    return false
+  }
+  autoPageTimer = setInterval(() => {
+    if (!state || state.bookId < 0 || state.hidden) return
+    if (cachedPages.length > 0 && state.pageIndex >= cachedPages.length - 1) {
+      stopAutoPage()
+      return
+    }
+    void nextPage().catch((err) => {
+      console.error('[WorkThief] nextPage (auto) failed:', err)
+    })
+  }, AUTO_PAGE_INTERVAL_MS)
+  return true
+}
+
 /**
- * Re-parse TXT from disk and rewrite chapters so offsets match current
- * reading-text normalization (auto-fixes legacy imports).
+ * Re-parse TXT from disk (or pre-decoded text) and rewrite chapters so offsets
+ * match current reading-text normalization (auto-fixes legacy imports).
+ * Returns the decoded text so callers can reuse it without reading disk twice.
  */
-export async function refreshChaptersFromFile(bookId: number): Promise<void> {
+export async function refreshChaptersFromFile(bookId: number): Promise<string | null> {
   const book = getBook(bookId)
-  if (!book) return
+  if (!book) return null
   try {
     const settings = getSettings()
     const { readFile } = await import('node:fs/promises')
@@ -188,7 +253,7 @@ export async function refreshChaptersFromFile(bookId: number): Promise<void> {
     const { decodeWithPreference } = await import('./parsers/encoding')
     const { text, encoding } = decodeWithPreference(buf, settings.preferredEncoding)
     const { parseTxtText } = await import('./parsers/txt')
-    const parsed = parseTxtText(text, book.title, encoding)
+    const parsed = parseTxtText(text, book.title, encoding, buf.length, { includeContent: false })
     replaceChapters(
       bookId,
       parsed.chapters.map((c) => ({
@@ -204,12 +269,16 @@ export async function refreshChaptersFromFile(bookId: number): Promise<void> {
       chapterCount: parsed.chapters.length,
       totalChars: parsed.totalChars
     })
+    cachedChapters = listChapters(bookId)
+    cachedChaptersBookId = bookId
+    return text
   } catch (err) {
     console.error('[WorkThief] refreshChaptersFromFile failed', { bookId, err })
+    return null
   }
 }
 
-export async function loadBookPages(): Promise<void> {
+export async function loadBookPages(preloadedText?: string | null): Promise<void> {
   if (!state || state.bookId < 0) return
   const settings = getSettingsOrDefault()
   const suffixSample = suffixSampleForPaging(settings.showPageNumber)
@@ -223,10 +292,13 @@ export async function loadBookPages(): Promise<void> {
   const book = getBook(state.bookId)
   if (!book) return
 
-  const { readFile } = await import('node:fs/promises')
-  const buf = await readFile(book.filePath)
-  const { decodeWithPreference } = await import('./parsers/encoding')
-  const { text } = decodeWithPreference(buf, settings.preferredEncoding)
+  let text = preloadedText ?? null
+  if (text == null) {
+    const { readFile } = await import('node:fs/promises')
+    const buf = await readFile(book.filePath)
+    const { decodeWithPreference } = await import('./parsers/encoding')
+    text = decodeWithPreference(buf, settings.preferredEncoding).text
+  }
 
   cachedMenuBarDisplayUnits = measuredUnits
   cachedBookText = normalizeNovelText(text)
@@ -236,8 +308,13 @@ export async function loadBookPages(): Promise<void> {
     settings.showPageNumber,
     measuredUnits
   )
+  cachedEffectiveChars = Math.max(10, effectiveChars)
   cachedPages = paginate(cachedBookText, effectiveChars)
   cachedBookKey = key
+  if (cachedChaptersBookId !== state.bookId) {
+    cachedChapters = listChapters(state.bookId)
+    cachedChaptersBookId = state.bookId
+  }
 
   if (state.pageIndex >= cachedPages.length) {
     state.pageIndex = Math.max(0, cachedPages.length - 1)
@@ -251,14 +328,12 @@ export function invalidatePaginationForDisplayChange(): void {
   cachedBookKey = null
 }
 
-export async function reloadPagination(): Promise<void> {
+export async function reloadPagination(opts?: { refreshChapters?: boolean }): Promise<void> {
   if (!state || state.bookId < 0) return
-  let charsBefore = 0
-  for (let i = 0; i < state.pageIndex && i < cachedPages.length; i++) {
-    charsBefore += cachedPages[i].length
-  }
+  const charsBefore = currentCharOffset()
   cachedBookKey = null
-  await loadBookPages()
+  const preloaded = opts?.refreshChapters ? await refreshChaptersFromFile(state.bookId) : null
+  await loadBookPages(preloaded)
   if (cachedPages.length > 0) {
     state.pageIndex = selectPageForOffset(cachedPages, charsBefore).pageIndex
   }
@@ -444,9 +519,12 @@ export function toggleHidden(): void {
 }
 
 /**
- * Switch book: re-parse chapters from file (fix offsets), then restore page.
+ * Switch book: re-parse chapters from file (single read, fix offsets), then restore page.
  */
-export async function switchToBook(bookId: number): Promise<void> {
+export async function switchToBook(
+  bookId: number,
+  opts?: { skipChapterRefresh?: boolean }
+): Promise<void> {
   const book = getBook(bookId)
   if (!book) return
   const progress = getProgress(bookId)
@@ -459,8 +537,10 @@ export async function switchToBook(bookId: number): Promise<void> {
   cachedBookKey = null
   cachedBookText = null
   cachedPages = []
-  await refreshChaptersFromFile(bookId)
-  await loadBookPages()
+  cachedChapters = []
+  cachedChaptersBookId = null
+  const preloaded = opts?.skipChapterRefresh ? null : await refreshChaptersFromFile(bookId)
+  await loadBookPages(preloaded)
   // Re-read after await: TS narrows module `let` to null after assignment above.
   const reading = cachedBookText as string | null
   if (progress && reading && cachedPages.length > 0) {
@@ -476,8 +556,41 @@ export async function switchToBook(bookId: number): Promise<void> {
   schedulePersistProgress(true)
 }
 
+/** Remove a book from the shelf; if it was active, switch to the next recent book or empty state. */
+export async function removeBookFromShelf(bookId: number): Promise<void> {
+  const wasActive = state?.bookId === bookId
+  deleteBook(bookId)
+  if (!wasActive) return
+  stopAutoPage()
+  const remaining = listBooks()
+  if (remaining.length > 0) {
+    await switchToBook(remaining[0].id)
+  } else {
+    setState({ bookId: -1, chapterIndex: 0, pageIndex: 0, hidden: false })
+  }
+}
+
+/** Remove all books marked as missing from the shelf. */
+export async function cleanMissingBooks(): Promise<number> {
+  const missing = listBooks().filter((b) => b.missing)
+  let removed = 0
+  for (const b of missing) {
+    await removeBookFromShelf(b.id)
+    removed++
+  }
+  return removed
+}
+
 export function getCurrentPages(): string[] {
   return cachedPages
+}
+
+/** O(1) current character offset in cachedBookText (pages are fixed-width slices). */
+function currentCharOffset(): number {
+  if (!state || cachedPages.length === 0) return 0
+  const idx = Math.max(0, Math.min(state.pageIndex, cachedPages.length - 1))
+  const totalLen = cachedBookText?.length ?? idx * cachedEffectiveChars
+  return Math.min(idx * cachedEffectiveChars, totalLen)
 }
 
 /** Refresh chapterIndex from current page (for menu checkbox). Not on page hot path. */
@@ -487,31 +600,28 @@ export function syncChapterIndexForMenu(): void {
 
 function syncChapterIndexFromOffset(): void {
   if (!state || state.bookId < 0 || !cachedBookText) return
-  let charsBefore = 0
-  for (let i = 0; i < state.pageIndex && i < cachedPages.length; i++) {
-    charsBefore += cachedPages[i].length
+  const charsBefore = currentCharOffset()
+  if (cachedChaptersBookId !== state.bookId) {
+    cachedChapters = listChapters(state.bookId)
+    cachedChaptersBookId = state.bookId
   }
-  const chapters = listChapters(state.bookId)
+  const chapters = cachedChapters
   if (chapters.length === 0) {
     state.chapterIndex = 0
     return
   }
-  // Locate each chapter title in reading text (nth occurrence); ignore legacy offsets.
+  // Binary search by startOffset (O(log C) instead of O(C * bookLen) indexOf scans).
+  let lo = 0
+  let hi = chapters.length - 1
   let best = chapters[0].index
-  let searchFrom = 0
-  for (const c of chapters) {
-    const title = c.title?.trim() ?? ''
-    let offset = c.startOffset
-    if (title) {
-      let idx = cachedBookText.indexOf(title, searchFrom)
-      if (idx < 0) idx = cachedBookText.indexOf(title)
-      if (idx >= 0) {
-        offset = idx
-        searchFrom = idx + Math.max(1, title.length)
-      }
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (chapters[mid].startOffset <= charsBefore) {
+      best = chapters[mid].index
+      lo = mid + 1
+    } else {
+      hi = mid - 1
     }
-    if (offset <= charsBefore) best = c.index
-    else break
   }
   state.chapterIndex = best
 }
@@ -531,17 +641,26 @@ function schedulePersistProgress(immediate = false): void {
   }, PERSIST_DEBOUNCE_MS)
 }
 
+/** Flush any debounced progress write immediately (call on app before-quit). */
+export function flushPersistProgress(): void {
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+    try {
+      persistProgress()
+    } catch (err) {
+      console.error('[WorkThief] flushPersistProgress failed:', err)
+    }
+  }
+}
+
 function persistProgress(): void {
   if (!state || state.bookId < 0) return
   // Lazily sync chapter highlight before write (not on every page turn render).
   syncChapterIndexFromOffset()
   let fraction = 0
   if (cachedBookText && cachedBookText.length > 0 && cachedPages.length > 0) {
-    let charsBefore = 0
-    for (let i = 0; i < state.pageIndex && i < cachedPages.length; i++) {
-      charsBefore += cachedPages[i].length
-    }
-    fraction = charsBefore / cachedBookText.length
+    fraction = currentCharOffset() / cachedBookText.length
   }
   upsertProgress(state.bookId, state.chapterIndex, fraction)
 }

@@ -5,7 +5,14 @@ import { pathToFileURL } from 'node:url'
 import { getSettings, updateSettings } from './db/settings'
 import { getState, reloadPagination, render } from './menuBar'
 import { getBook } from './db/books'
-import { applyShortcuts, formatShortcutCopy } from './shortcuts'
+import {
+  applyShortcuts,
+  formatShortcutCopy,
+  friendlyAccel,
+  resetHotkeysToDefaults,
+  startHotkeyRecording,
+  type HotkeyBinding
+} from './shortcuts'
 import { chooseNovel } from './chooseNovel'
 import type { AppSettings, PreferredEncoding } from '@shared/types'
 
@@ -14,6 +21,10 @@ let onSaved: (() => void) | null = null
 
 export function setSettingsSavedHandler(fn: () => void): void {
   onSaved = fn
+}
+
+export function notifySettingsHotkeysChanged(): void {
+  void pushSettingsToWindow()
 }
 
 function settingsHtmlPath(): string {
@@ -30,14 +41,22 @@ function settingsHtmlPath(): string {
 
 export function openSettingsWindow(): void {
   if (win && !win.isDestroyed()) {
+    if (process.platform === 'darwin') {
+      try {
+        app.focus({ steal: true })
+      } catch {
+        // ignore
+      }
+    }
+    win.show()
     win.focus()
     void pushSettingsToWindow()
     return
   }
 
   win = new BrowserWindow({
-    width: 420,
-    height: 520,
+    width: 440,
+    height: 600,
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -53,13 +72,29 @@ export function openSettingsWindow(): void {
   void win.loadURL(pathToFileURL(html).href)
 
   win.once('ready-to-show', () => {
+    if (process.platform === 'darwin') {
+      try {
+        app.focus({ steal: true })
+      } catch {
+        // ignore
+      }
+    }
     win?.show()
+    win?.focus()
     void pushSettingsToWindow()
   })
 
   win.on('closed', () => {
     win = null
   })
+}
+
+function getOpenAtLogin(): boolean {
+  try {
+    return app.getLoginItemSettings().openAtLogin
+  } catch {
+    return false
+  }
 }
 
 function settingsPayload() {
@@ -71,11 +106,12 @@ function settingsPayload() {
     preferredEncoding: s.preferredEncoding,
     moyuText: s.moyuText,
     showPageNumber: s.showPageNumber,
+    openAtLogin: getOpenAtLogin(),
     novelPath: book?.filePath ?? '',
     novelTitle: book?.title ?? '',
-    hotkeyNextPage: s.hotkeyNextPage,
-    hotkeyPrevPage: s.hotkeyPrevPage,
-    hotkeyToggleHidden: s.hotkeyToggleHidden,
+    hotkeyNextPage: friendlyAccel(s.hotkeyNextPage),
+    hotkeyPrevPage: friendlyAccel(s.hotkeyPrevPage),
+    hotkeyToggleHidden: friendlyAccel(s.hotkeyToggleHidden),
     hotkeyCopy: formatShortcutCopy(s)
   }
 }
@@ -109,22 +145,41 @@ export function wireSettingsIpc(): void {
         preferredEncoding: PreferredEncoding
         moyuText: string
         showPageNumber: boolean
+        openAtLogin?: boolean
       }
     ) => {
+      const prevEncoding = getSettings().preferredEncoding
       const patch: Partial<AppSettings> = {
         charsPerPage: Number(payload.charsPerPage),
         preferredEncoding: payload.preferredEncoding,
         moyuText: String(payload.moyuText ?? ''),
         showPageNumber: Boolean(payload.showPageNumber)
       }
-      updateSettings(patch)
+      const next = updateSettings(patch)
+      if (typeof payload.openAtLogin === 'boolean') {
+        try {
+          app.setLoginItemSettings({ openAtLogin: payload.openAtLogin })
+        } catch (err) {
+          console.error('[WorkThief] setLoginItemSettings failed:', err)
+        }
+      }
       applyShortcuts()
-      await reloadPagination()
+      await reloadPagination({ refreshChapters: next.preferredEncoding !== prevEncoding })
       render()
       onSaved?.()
-      return getSettings()
+      return next
     }
   )
+
+  ipcMain.handle('settings:rebind-hotkey', (_e, binding: HotkeyBinding) => {
+    startHotkeyRecording(binding)
+  })
+
+  ipcMain.handle('settings:reset-hotkeys', () => {
+    resetHotkeysToDefaults()
+    void pushSettingsToWindow()
+    onSaved?.()
+  })
 
   ipcMain.handle('settings:close', () => {
     win?.close()

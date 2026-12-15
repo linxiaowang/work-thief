@@ -8,13 +8,25 @@ import {
   resetHotkeysToDefaults,
   setHotkeysChangedHandler
 } from './shortcuts'
-import { resumeWatching, ensureWatchedFolder } from './watcher'
+import {
+  resumeWatching,
+  ensureWatchedFolder,
+  closeWatcher,
+  setWatcherChangedHandler
+} from './watcher'
+import { refreshMissingFlags } from './ipc'
 import {
   initTray,
   setState,
   switchToBook,
+  removeBookFromShelf,
+  cleanMissingBooks,
   jumpToChapter,
   toggleHidden,
+  toggleAutoPage,
+  stopAutoPage,
+  stopDisguiseClock,
+  flushPersistProgress,
   getTray,
   nextPage,
   prevPage,
@@ -26,7 +38,12 @@ import {
 } from './menuBar'
 import { buildContextMenu } from './menuBuilder'
 import { chooseNovel } from './chooseNovel'
-import { openSettingsWindow, wireSettingsIpc, setSettingsSavedHandler } from './settingsWindow'
+import {
+  openSettingsWindow,
+  wireSettingsIpc,
+  setSettingsSavedHandler,
+  notifySettingsHotkeysChanged
+} from './settingsWindow'
 
 /**
  * WorkThief — menu-bar novel reader.
@@ -69,7 +86,11 @@ app.whenReady().then(async () => {
   try {
     wireSettingsIpc()
     setSettingsSavedHandler(() => refreshContextMenu())
-    setHotkeysChangedHandler(() => refreshContextMenu())
+    setHotkeysChangedHandler(() => {
+      refreshContextMenu()
+      notifySettingsHotkeysChanged()
+    })
+    setWatcherChangedHandler(() => refreshContextMenu())
     setChooseNovelHandler(() => {
       settleMenu(chooseNovel(), 'chooseNovel')
     })
@@ -87,6 +108,7 @@ app.whenReady().then(async () => {
 
     try {
       getDb()
+      refreshMissingFlags()
       await ensureWatchedFolder()
       await resumeWatching()
       await pickInitialBook()
@@ -132,6 +154,10 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  stopAutoPage()
+  stopDisguiseClock()
+  flushPersistProgress()
+  void closeWatcher()
   unregisterAllShortcuts()
   closeDb()
 })
@@ -242,6 +268,12 @@ function refreshContextMenu(): void {
       onSwitchBook: (id) => {
         settleMenu(switchToBook(id), `switchToBook(${id})`)
       },
+      onRemoveBook: (id) => {
+        settleMenu(removeBookFromShelf(id), `removeBookFromShelf(${id})`)
+      },
+      onCleanMissingBooks: () => {
+        settleMenu(cleanMissingBooks(), 'cleanMissingBooks')
+      },
       onJumpToChapter: (idx) => {
         settleMenu(jumpToChapter(idx), `jumpToChapter(${idx})`)
       },
@@ -250,6 +282,23 @@ function refreshContextMenu(): void {
           toggleHidden()
         } catch (err) {
           console.error('[WorkThief] toggleHidden failed:', err)
+        }
+        refreshContextMenu()
+      },
+      onToggleAutoPage: () => {
+        try {
+          toggleAutoPage()
+        } catch (err) {
+          console.error('[WorkThief] toggleAutoPage failed:', err)
+        }
+        refreshContextMenu()
+      },
+      onToggleOpenAtLogin: () => {
+        try {
+          const current = app.getLoginItemSettings().openAtLogin
+          app.setLoginItemSettings({ openAtLogin: !current })
+        } catch (err) {
+          console.error('[WorkThief] setLoginItemSettings failed:', err)
         }
         refreshContextMenu()
       },

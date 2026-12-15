@@ -8,7 +8,6 @@ import {
   isBlankPage,
   findNonEmptyPageIndex,
   findNonEmptyPageIndexForward,
-  findNonEmptyPageIndexBackward,
   _internals
 } from './pagination'
 import { parseTxtText } from './parsers/txt'

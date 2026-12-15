@@ -3,10 +3,26 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { getSettings, updateSettings } from './db/settings'
-import { importPaths } from './ipc'
+import { importPaths, refreshMissingFlags } from './ipc'
 
 let watcher: FSWatcher | null = null
 let watchedPath: string | null = null
+let onWatcherChanged: (() => void) | null = null
+
+export function setWatcherChangedHandler(fn: () => void): void {
+  onWatcherChanged = fn
+}
+
+export async function closeWatcher(): Promise<void> {
+  if (watcher) {
+    try {
+      await watcher.close()
+    } catch {
+      /* ignore */
+    }
+    watcher = null
+  }
+}
 
 export const DEFAULT_WATCHED_FOLDER_NAME = 'WorkThief'
 
@@ -67,14 +83,26 @@ export async function setWatchedFolder(folder: string | null): Promise<void> {
   const onChange = async (path: string) => {
     if (!path.toLowerCase().endsWith('.txt')) return
     try {
-      await importPaths([path])
+      const res = await importPaths([path])
+      if (res.imported > 0) onWatcherChanged?.()
     } catch (err) {
       console.error('[watcher] import failed:', err)
     }
   }
 
+  const onUnlink = (path: string) => {
+    if (!path.toLowerCase().endsWith('.txt')) return
+    try {
+      refreshMissingFlags()
+      onWatcherChanged?.()
+    } catch (err) {
+      console.error('[watcher] refreshMissingFlags failed:', err)
+    }
+  }
+
   watcher.on('add', onChange)
   watcher.on('change', onChange)
+  watcher.on('unlink', onUnlink)
 }
 
 /** Called at app startup to resume watching the previously-saved folder. */

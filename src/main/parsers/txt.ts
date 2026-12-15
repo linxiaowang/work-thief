@@ -7,6 +7,7 @@ import type { PreferredEncoding } from '@shared/types'
 export interface ParsedBook {
   title: string
   encoding: Encoding
+  fileSize: number
   totalChars: number
   chapters: Array<{
     index: number
@@ -26,13 +27,14 @@ export interface ParsedBook {
 export async function parseTxtFile(
   filePath: string,
   title?: string,
-  preferred: PreferredEncoding = 'auto'
+  preferred: PreferredEncoding = 'auto',
+  opts?: { includeContent?: boolean }
 ): Promise<ParsedBook> {
   const buf = await readFile(filePath)
   const fileStat = await stat(filePath)
   const { text, encoding } =
     preferred === 'auto' ? decodeBuffer(buf) : decodeWithPreference(buf, preferred)
-  return parseTxtText(text, title ?? deriveTitleFromPath(filePath), encoding, fileStat.size)
+  return parseTxtText(text, title ?? deriveTitleFromPath(filePath), encoding, fileStat.size, opts)
 }
 
 /**
@@ -46,24 +48,40 @@ export function parseTxtText(
   text: string,
   title: string,
   encoding: Encoding = 'utf-8',
-  _fileSize: number = text.length
+  fileSize: number = text.length,
+  opts?: { includeContent?: boolean }
 ): ParsedBook {
+  const includeContent = opts?.includeContent ?? true
   const lineNorm = normalizeLineEndings(text)
   const detected = detectChapters(lineNorm)
   const reading = normalizeNovelText(lineNorm)
   const remapped = remapChapterOffsets(detected, lineNorm, reading)
-  const slices = sliceChapters(reading, remapped)
-  const chapters = remapped.map((c, i) => ({
-    index: i,
-    title: c.title,
-    content: slices[i].content,
-    startOffset: c.startOffset,
-    charCount: slices[i].content.length
-  }))
+  const chapters = includeContent
+    ? (() => {
+        const slices = sliceChapters(reading, remapped)
+        return remapped.map((c, i) => ({
+          index: i,
+          title: c.title,
+          content: slices[i].content,
+          startOffset: c.startOffset,
+          charCount: slices[i].content.length
+        }))
+      })()
+    : remapped.map((c, i) => {
+        const end = i + 1 < remapped.length ? remapped[i + 1].startOffset : reading.length
+        return {
+          index: i,
+          title: c.title,
+          content: '',
+          startOffset: c.startOffset,
+          charCount: Math.max(0, end - c.startOffset)
+        }
+      })
 
   return {
     title,
     encoding,
+    fileSize,
     totalChars: reading.length,
     chapters
   }

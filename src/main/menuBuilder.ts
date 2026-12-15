@@ -1,7 +1,7 @@
-import { Menu, MenuItemConstructorOptions } from 'electron'
+import { app, Menu, MenuItemConstructorOptions } from 'electron'
 import { listBooks, getBook, touchBookOpened } from './db/books'
 import { listChapters } from './db/chapters'
-import { getState, getCurrentPages } from './menuBar'
+import { getState, getCurrentPages, isAutoPageEnabled } from './menuBar'
 import {
   friendlyAccel,
   getHotkeyAccelerators,
@@ -15,11 +15,31 @@ export interface ContextMenuCallbacks {
   onPrevPage: () => void
   onNextPage: () => void
   onSwitchBook: (id: number) => void
+  onRemoveBook: (id: number) => void
+  onCleanMissingBooks: () => void
   onJumpToChapter: (idx: number) => void
   onToggleHidden: () => void
+  onToggleAutoPage: () => void
+  onToggleOpenAtLogin: () => void
   onRebindHotkey: (binding: HotkeyBinding) => void
   onResetHotkeys: () => void
   onQuit: () => void
+}
+
+function appVersionLabel(): string {
+  try {
+    return `WorkThief ${app.getVersion()}`
+  } catch {
+    return 'WorkThief'
+  }
+}
+
+function getOpenAtLogin(): boolean {
+  try {
+    return app.getLoginItemSettings().openAtLogin
+  } catch {
+    return false
+  }
 }
 
 const DEFAULT_HOTKEYS = {
@@ -52,7 +72,7 @@ function buildDegradedMenu(cb: ContextMenuCallbacks, err?: unknown): Menu {
       enabled: false
     },
     { type: 'separator' },
-    { label: 'WorkThief 0.3', enabled: false },
+    { label: appVersionLabel(), enabled: false },
     { label: '退出', click: cb.onQuit }
   ]
   return Menu.buildFromTemplate(items)
@@ -102,14 +122,23 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
   const allBooks = listBooks()
   const chapters = currentBook ? listChapters(currentBook.id) : []
   const totalPages = getCurrentPages().length
-  const pageInfo =
-    currentBook && totalPages > 0
-      ? ` · ${(state?.pageIndex ?? 0) + 1}/${totalPages}`
-      : ''
+  const currentPage = (state?.pageIndex ?? 0) + 1
+  const pct =
+    totalPages > 0 ? Math.min(100, Math.round((currentPage / totalPages) * 1000) / 10) : 0
 
   const hotkeys = safeHotkeys()
 
   const items: MenuItemConstructorOptions[] = []
+
+  if (currentBook && totalPages > 0) {
+    const shortTitle =
+      currentBook.title.length > 14 ? currentBook.title.slice(0, 13) + '…' : currentBook.title
+    items.push({
+      label: `《${shortTitle}》 · ${currentPage}/${totalPages} (${pct}%)`,
+      enabled: false
+    })
+    items.push({ type: 'separator' })
+  }
 
   items.push({
     label: '打开设置…',
@@ -122,6 +151,7 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
   })
 
   if (allBooks.length > 0) {
+    const missingCount = allBooks.filter((b) => b.missing).length
     const bookSubmenu: MenuItemConstructorOptions[] = allBooks
       .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))
       .slice(0, 30)
@@ -138,27 +168,50 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
           cb.onSwitchBook(book.id)
         }
       }))
+    if (currentBook || missingCount > 0) {
+      bookSubmenu.push({ type: 'separator' })
+      if (currentBook) {
+        bookSubmenu.push({
+          label: `移除当前书籍（${currentBook.title}）`,
+          click: () => cb.onRemoveBook(currentBook.id)
+        })
+      }
+      if (missingCount > 0) {
+        bookSubmenu.push({
+          label: `清理缺失书籍 (${missingCount})`,
+          click: cb.onCleanMissingBooks
+        })
+      }
+    }
     items.push({ label: `书架 (${allBooks.length})`, submenu: bookSubmenu })
   }
 
   items.push({ type: 'separator' })
 
   items.push({
-    label: `上一页${pageInfo}`,
+    label: `上一页　${friendlyAccel(hotkeys.prevPage)}`,
     enabled: !!currentBook,
     click: cb.onPrevPage
   })
   items.push({
-    label: '下一页',
+    label: `下一页　${friendlyAccel(hotkeys.nextPage)}`,
     enabled: !!currentBook,
     click: cb.onNextPage
   })
+  items.push({
+    label: '自动翻页',
+    type: 'checkbox',
+    checked: isAutoPageEnabled(),
+    enabled: !!currentBook,
+    click: cb.onToggleAutoPage
+  })
 
   if (currentBook && chapters.length > 1) {
+    const activeChapter = state?.chapterIndex ?? -1
     const chapterItem = (c: (typeof chapters)[number]): MenuItemConstructorOptions => ({
       label: `${c.index + 1}. ${c.title}`,
       type: 'checkbox' as const,
-      checked: state?.chapterIndex === c.index,
+      checked: activeChapter === c.index,
       click: () => cb.onJumpToChapter(c.index)
     })
 
@@ -169,8 +222,9 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
         const group = chapters.slice(start, start + 100)
         const from = start + 1
         const to = start + group.length
+        const containsActive = group.some((c) => c.index === activeChapter)
         chapterSubmenu.push({
-          label: `${from}–${to}`,
+          label: containsActive ? `● ${from}–${to}` : `${from}–${to}`,
           submenu: group.map(chapterItem)
         })
       }
@@ -187,7 +241,7 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
   items.push({ type: 'separator' })
 
   items.push({
-    label: state?.hidden ? 'Boss：显示小说' : 'Boss：伪装',
+    label: `${state?.hidden ? 'Boss：显示小说' : 'Boss：伪装'}　${friendlyAccel(hotkeys.toggleHidden)}`,
     click: cb.onToggleHidden
   })
 
@@ -214,8 +268,15 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
     ]
   })
 
+  items.push({
+    label: '开机自启动',
+    type: 'checkbox',
+    checked: getOpenAtLogin(),
+    click: cb.onToggleOpenAtLogin
+  })
+
   items.push({ type: 'separator' })
-  items.push({ label: 'WorkThief 0.3', enabled: false })
+  items.push({ label: appVersionLabel(), enabled: false })
   items.push({ label: '退出', click: cb.onQuit })
 
   return Menu.buildFromTemplate(items)

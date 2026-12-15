@@ -4,34 +4,66 @@
   <meta charset="UTF-8" />
   <title>WorkThief 设置</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --hint: #8e8e93;
+      --border: #d2d2d7;
+      --btn-bg: #e8e8ed;
+      --btn-hover: #dcdce2;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1e1e1e;
+        --card: #2a2a2c;
+        --text: #f5f5f7;
+        --muted: #a1a1a6;
+        --hint: #8e8e93;
+        --border: #3d3d40;
+        --btn-bg: #3a3a3d;
+        --btn-hover: #48484c;
+        --accent: #0a84ff;
+        --accent-hover: #2994ff;
+      }
+    }
     * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 13px;
       margin: 0;
       padding: 16px 18px 14px;
-      color: #1d1d1f;
-      background: #f5f5f7;
+      color: var(--text);
+      background: var(--bg);
       user-select: none;
     }
     h1 {
       font-size: 15px;
       font-weight: 600;
-      margin: 0 0 14px;
+      margin: 0 0 12px;
     }
     label {
       display: block;
       font-size: 12px;
-      color: #6e6e73;
+      color: var(--muted);
       margin: 10px 0 4px;
     }
     input[type="text"], input[type="number"], select {
       width: 100%;
       padding: 6px 8px;
-      border: 1px solid #d2d2d7;
+      border: 1px solid var(--border);
       border-radius: 6px;
       font-size: 13px;
-      background: #fff;
+      background: var(--card);
+      color: var(--text);
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--accent);
     }
     .row {
       display: flex;
@@ -45,52 +77,82 @@
       padding: 6px 12px;
       font-size: 13px;
       cursor: pointer;
-      background: #e8e8ed;
-      color: #1d1d1f;
+      background: var(--btn-bg);
+      color: var(--text);
     }
+    button:hover { background: var(--btn-hover); }
     button.primary {
-      background: #0071e3;
+      background: var(--accent);
       color: #fff;
     }
+    button.primary:hover { background: var(--accent-hover); }
+    button.small {
+      padding: 4px 10px;
+      font-size: 12px;
+    }
     button:active { opacity: 0.85; }
+    .checks {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 12px;
+    }
     .check {
       display: flex;
       align-items: center;
       gap: 8px;
-      margin-top: 14px;
+      margin: 0;
       font-size: 13px;
-      color: #1d1d1f;
+      color: var(--text);
+      cursor: pointer;
     }
-    .check input { width: auto; }
+    .check input { width: auto; margin: 0; }
     .actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
-      margin-top: 20px;
+      margin-top: 16px;
     }
     .hint {
       font-size: 11px;
-      color: #8e8e93;
+      color: var(--hint);
       margin-top: 4px;
+      min-height: 14px;
     }
     .hotkeys {
       margin-top: 12px;
       padding: 10px 12px;
-      background: #fff;
-      border: 1px solid #d2d2d7;
+      background: var(--card);
+      border: 1px solid var(--border);
       border-radius: 8px;
     }
-    .hotkeys .title {
-      font-size: 12px;
-      color: #6e6e73;
-      margin-bottom: 6px;
+    .hotkeys-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
     }
-    .hotkeys .copy {
+    .hotkeys-head .title {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hotkey-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0;
+    }
+    .hotkey-row + .hotkey-row {
+      border-top: 1px solid var(--border);
+    }
+    .hotkey-label {
       font-size: 13px;
-      color: #1d1d1f;
+      color: var(--text);
+    }
+    .hotkey-btn {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      line-height: 1.45;
-      user-select: text;
+      min-width: 92px;
+      text-align: center;
     }
   </style>
 </head>
@@ -119,15 +181,35 @@
   <input id="moyuText" type="text" placeholder="留空则显示当前时间 HH:mm" />
   <div class="hint">Boss Key 在小说文字与伪装文字之间切换（不会只清空标题）</div>
 
-  <label class="check">
-    <input id="showPageNumber" type="checkbox" />
-    显示页码（当前页 / 总页）
-  </label>
+  <div class="checks">
+    <label class="check">
+      <input id="showPageNumber" type="checkbox" />
+      在菜单栏显示页码（当前页 / 总页）
+    </label>
+    <label class="check">
+      <input id="openAtLogin" type="checkbox" />
+      开机自动启动 WorkThief
+    </label>
+  </div>
 
   <div class="hotkeys">
-    <div class="title">当前快捷键（勿按错）</div>
-    <div class="copy" id="hotkeyCopy">—</div>
-    <div class="hint">章节跳转仅在右键菜单；热键需「辅助功能」权限</div>
+    <div class="hotkeys-head">
+      <span class="title">全局快捷键（点击按钮后按新组合键，Esc 取消）</span>
+      <button id="resetHotkeysBtn" class="small" type="button">恢复默认</button>
+    </div>
+    <div class="hotkey-row">
+      <span class="hotkey-label">上一页</span>
+      <button id="hkPrev" class="small hotkey-btn" type="button">—</button>
+    </div>
+    <div class="hotkey-row">
+      <span class="hotkey-label">下一页</span>
+      <button id="hkNext" class="small hotkey-btn" type="button">—</button>
+    </div>
+    <div class="hotkey-row">
+      <span class="hotkey-label">Boss 伪装</span>
+      <button id="hkBoss" class="small hotkey-btn" type="button">—</button>
+    </div>
+    <div class="hint">章节跳转仅在右键菜单；全局热键需开启「系统设置 → 隐私 → 辅助功能」</div>
   </div>
 
   <div class="actions">
@@ -145,13 +227,21 @@
       document.getElementById('encoding').value = data.preferredEncoding || 'auto'
       document.getElementById('moyuText').value = data.moyuText ?? '工作中'
       document.getElementById('showPageNumber').checked = !!data.showPageNumber
-      document.getElementById('hotkeyCopy').textContent =
-        data.hotkeyCopy ||
-        [
-          '下一页 ' + (data.hotkeyNextPage || 'CommandOrControl+Alt+.'),
-          '上一页 ' + (data.hotkeyPrevPage || 'CommandOrControl+Alt+,'),
-          'Boss ' + (data.hotkeyToggleHidden || 'CommandOrControl+Alt+M')
-        ].join('　')
+      document.getElementById('openAtLogin').checked = !!data.openAtLogin
+      document.getElementById('hkPrev').textContent = data.hotkeyPrevPage || '—'
+      document.getElementById('hkNext').textContent = data.hotkeyNextPage || '—'
+      document.getElementById('hkBoss').textContent = data.hotkeyToggleHidden || '—'
+    }
+
+    async function saveAndClose() {
+      await ipcRenderer.invoke('settings:save', {
+        charsPerPage: Number(document.getElementById('charsPerPage').value),
+        preferredEncoding: document.getElementById('encoding').value,
+        moyuText: document.getElementById('moyuText').value,
+        showPageNumber: document.getElementById('showPageNumber').checked,
+        openAtLogin: document.getElementById('openAtLogin').checked
+      })
+      ipcRenderer.invoke('settings:close')
     }
 
     ipcRenderer.on('settings:data', (_e, data) => apply(data))
@@ -160,18 +250,35 @@
     document.getElementById('pickBtn').onclick = () => {
       ipcRenderer.invoke('settings:pick-novel').catch(() => {})
     }
+    document.getElementById('hkPrev').onclick = () => {
+      document.getElementById('hkPrev').textContent = '请按键…'
+      ipcRenderer.invoke('settings:rebind-hotkey', 'prevPage').catch(() => {})
+    }
+    document.getElementById('hkNext').onclick = () => {
+      document.getElementById('hkNext').textContent = '请按键…'
+      ipcRenderer.invoke('settings:rebind-hotkey', 'nextPage').catch(() => {})
+    }
+    document.getElementById('hkBoss').onclick = () => {
+      document.getElementById('hkBoss').textContent = '请按键…'
+      ipcRenderer.invoke('settings:rebind-hotkey', 'toggleHidden').catch(() => {})
+    }
+    document.getElementById('resetHotkeysBtn').onclick = () => {
+      ipcRenderer.invoke('settings:reset-hotkeys').catch(() => {})
+    }
     document.getElementById('cancelBtn').onclick = () => {
       ipcRenderer.invoke('settings:close')
     }
-    document.getElementById('saveBtn').onclick = async () => {
-      await ipcRenderer.invoke('settings:save', {
-        charsPerPage: Number(document.getElementById('charsPerPage').value),
-        preferredEncoding: document.getElementById('encoding').value,
-        moyuText: document.getElementById('moyuText').value,
-        showPageNumber: document.getElementById('showPageNumber').checked
-      })
-      ipcRenderer.invoke('settings:close')
-    }
+    document.getElementById('saveBtn').onclick = saveAndClose
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        ipcRenderer.invoke('settings:close')
+      } else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+        e.preventDefault()
+        void saveAndClose()
+      }
+    })
   </script>
 </body>
 </html>

@@ -18,16 +18,12 @@ export function safeTrayDisplayUnits(measured: number): number {
   return Math.min(SAFE_TRAY_DISPLAY_UNITS, Math.max(28, Math.round(n)))
 }
 
-/** Suffix actually drawn in the menu bar title (page# may live in tooltip only). */
+/** Suffix actually drawn in the menu bar title. */
 export function menuBarTitleSuffix(
   pageIndex: number,
   totalPages: number,
   options: PageSuffixOptions
 ): string {
-  if (options.showPageNumber) {
-    if (options.isLast && totalPages > 0) return '·完'
-    return ''
-  }
   return buildPageSuffix(pageIndex, totalPages, options)
 }
 
@@ -37,11 +33,8 @@ export function worstMenuBarSuffixForPaging(
   showPageNumber: boolean
 ): string {
   if (totalPages <= 0) return ''
-  if (showPageNumber) {
-    return '·完'
-  }
   return buildPageSuffix(totalPages - 1, totalPages, {
-    showPageNumber: false,
+    showPageNumber,
     isLast: true
   })
 }
