@@ -65,7 +65,7 @@ Updates are manual via GitHub Releases (no in-app updater).
 
 ### Windows (Floating reader bar)
 1. Launch WorkThief; a frameless transparent floating bar appears at the **bottom-right** above the taskbar (`skipTaskbar`, never steals focus).
-2. **Move & resize**: hover the **left edge** to reveal the drag grip and reposition; **resize horizontally** to adjust characters per page dynamically.
+2. **Move & resize**: drag **anywhere on the bar** to reposition; hover the **left or right edge** to reveal resize cues and drag horizontally to adjust characters per page dynamically.
 3. **Turn pages & menu**: **left-click** the bar or **scroll the mouse wheel** to turn pages; **right-click** the bar or tray icon for the full menu; **left-click** the tray icon to quickly show/hide the bar.
 4. If the bar gets moved off-screen, choose **Reset bar position** from the right-click menu.
 

@@ -21,16 +21,42 @@ const DEFAULT_MARGIN_X = 16
 const DEFAULT_MARGIN_Y = 8
 const BOUNDS_PERSIST_DEBOUNCE_MS = 400
 
+const MIN_BAR_WIDTH = 220
+const MAX_BAR_WIDTH = 1200
+
+export interface ReaderBarMetrics {
+  availPx: number
+  cjkPx: number
+}
+
 let barWin: BrowserWindow | null = null
 let ipcWired = false
 let barVisible = true
 let pageLoaded = false
 let lastPayload: ReaderBarPayload = { text: 'WorkThief', tooltip: 'WorkThief' }
 let boundsTimer: ReturnType<typeof setTimeout> | null = null
+let metricsTimer: ReturnType<typeof setTimeout> | null = null
 let pendingResizeNotify = false
+let measuredMetrics: ReaderBarMetrics | null = null
+let dragOrigin: {
+  cursorX: number
+  cursorY: number
+  winX: number
+  winY: number
+  width: number
+  height: number
+} | null = null
+let resizeOrigin: {
+  side: 'left' | 'right'
+  cursorX: number
+  winX: number
+  winY: number
+  width: number
+  height: number
+} | null = null
 
 export function isFloatingBarPlatform(): boolean {
-  return process.platform !== 'darwin'
+  return process.platform !== 'darwin' || process.env.WORKTHIEF_FLOATING_BAR === '1'
 }
 
 function readerBarHtmlPath(): string {
@@ -116,6 +142,113 @@ export function initReaderBar(handlers: ReaderBarHandlers): void {
     ipcMain.on('bar:wheel', (_e, dir: unknown) => {
       if (dir === 'prev') handlers.onPrevPage()
       else if (dir === 'next') handlers.onNextPage()
+    })
+    ipcMain.on('bar:drag-start', () => {
+      if (!barWin || barWin.isDestroyed()) return
+      try {
+        const pt = screen.getCursorScreenPoint()
+        const b = barWin.getBounds()
+        dragOrigin = {
+          cursorX: pt.x,
+          cursorY: pt.y,
+          winX: b.x,
+          winY: b.y,
+          width: b.width,
+          height: b.height
+        }
+      } catch {
+        dragOrigin = null
+      }
+    })
+    ipcMain.on('bar:drag-move', () => {
+      if (!dragOrigin || !barWin || barWin.isDestroyed()) return
+      try {
+        const pt = screen.getCursorScreenPoint()
+        barWin.setBounds({
+          x: Math.round(dragOrigin.winX + (pt.x - dragOrigin.cursorX)),
+          y: Math.round(dragOrigin.winY + (pt.y - dragOrigin.cursorY)),
+          width: dragOrigin.width,
+          height: dragOrigin.height
+        })
+      } catch {
+        // ignore
+      }
+    })
+    ipcMain.on('bar:drag-end', () => {
+      dragOrigin = null
+      schedulePersistBounds(handlers, false)
+    })
+    ipcMain.on('bar:resize-start', (_e, side: unknown) => {
+      if (!barWin || barWin.isDestroyed()) return
+      const s = side === 'left' ? 'left' : 'right'
+      try {
+        const pt = screen.getCursorScreenPoint()
+        const b = barWin.getBounds()
+        resizeOrigin = {
+          side: s,
+          cursorX: pt.x,
+          winX: b.x,
+          winY: b.y,
+          width: b.width,
+          height: b.height
+        }
+      } catch {
+        resizeOrigin = null
+      }
+    })
+    ipcMain.on('bar:resize-move', (_e, side: unknown) => {
+      if (!resizeOrigin || !barWin || barWin.isDestroyed()) return
+      const s = side === 'left' ? 'left' : 'right'
+      try {
+        const pt = screen.getCursorScreenPoint()
+        const dx = pt.x - resizeOrigin.cursorX
+        let newWidth: number
+        let newX: number
+        if (s === 'left') {
+          newWidth = Math.max(MIN_BAR_WIDTH, Math.min(MAX_BAR_WIDTH, resizeOrigin.width - dx))
+          newX = resizeOrigin.winX + (resizeOrigin.width - newWidth)
+        } else {
+          newWidth = Math.max(MIN_BAR_WIDTH, Math.min(MAX_BAR_WIDTH, resizeOrigin.width + dx))
+          newX = resizeOrigin.winX
+        }
+        barWin.setBounds({
+          x: Math.round(newX),
+          y: resizeOrigin.winY,
+          width: Math.round(newWidth),
+          height: resizeOrigin.height
+        })
+      } catch {
+        // ignore
+      }
+    })
+    ipcMain.on('bar:resize-end', () => {
+      resizeOrigin = null
+      schedulePersistBounds(handlers, true)
+    })
+    ipcMain.on('bar:metrics', (_e, raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return
+      const m = raw as { availPx?: unknown; cjkPx?: unknown }
+      const availPx = Number(m.availPx)
+      const cjkPx = Number(m.cjkPx)
+      if (!Number.isFinite(availPx) || !Number.isFinite(cjkPx) || availPx < 80 || cjkPx < 8) {
+        return
+      }
+      const prev = measuredMetrics
+      const changed =
+        !prev || Math.abs(availPx - prev.availPx) >= 6 || Math.abs(cjkPx - prev.cjkPx) >= 0.5
+      measuredMetrics = { availPx, cjkPx }
+      if (changed) {
+        if (metricsTimer) {
+          clearTimeout(metricsTimer)
+          metricsTimer = null
+        }
+        metricsTimer = setTimeout(() => {
+          metricsTimer = null
+          if (!resizeOrigin) {
+            handlers.onResized()
+          }
+        }, 120)
+      }
     })
   }
 
@@ -236,6 +369,10 @@ export function getReaderBarWidth(): number {
   return getSettingsOrDefault().barWidth
 }
 
+export function getReaderBarMetrics(): ReaderBarMetrics | null {
+  return measuredMetrics
+}
+
 export function resetReaderBarPosition(): void {
   const s = getSettingsOrDefault()
   const width = s.barWidth
@@ -255,9 +392,16 @@ export function resetReaderBarPosition(): void {
 }
 
 export function destroyReaderBar(): void {
+  dragOrigin = null
+  resizeOrigin = null
+  measuredMetrics = null
   if (boundsTimer) {
     clearTimeout(boundsTimer)
     boundsTimer = null
+  }
+  if (metricsTimer) {
+    clearTimeout(metricsTimer)
+    metricsTimer = null
   }
   pendingResizeNotify = false
   const win = barWin

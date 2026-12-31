@@ -52,14 +52,27 @@ export function suffixSampleForPaging(showPageNumber: boolean): string {
 
 /**
  * Estimate half-width display units that fit inside the Windows floating reader bar.
+ * Uses real DOM/Canvas font metrics when available for tight, clip-free packing.
  */
 export function estimateReaderBarDisplayUnits(
   barWidthPx: number,
-  fontSizePx: number = 13
+  fontSizePx: number = 13,
+  measured?: { availPx: number; cjkPx: number } | null
 ): number {
+  if (
+    measured &&
+    Number.isFinite(measured.availPx) &&
+    Number.isFinite(measured.cjkPx) &&
+    measured.availPx >= 80 &&
+    measured.cjkPx >= 8
+  ) {
+    const unitPx = Math.max(4, measured.cjkPx / 2)
+    const availPx = Math.max(80, measured.availPx - 6)
+    return Math.max(24, Math.min(240, Math.floor(availPx / unitPx)))
+  }
   const safeWidth = Number.isFinite(barWidthPx) ? barWidthPx : 420
   const safeFont = Number.isFinite(fontSizePx) ? Math.max(11, Math.min(22, fontSizePx)) : 13
   const availPx = Math.max(120, safeWidth - 28)
-  const unitPx = Math.max(5.5, safeFont * 0.54)
+  const unitPx = Math.max(5.5, safeFont * 0.5)
   return Math.max(24, Math.min(240, Math.floor(availPx / unitPx)))
 }

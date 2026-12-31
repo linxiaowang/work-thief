@@ -8,6 +8,9 @@ import { getProgress, upsertProgress } from './db/progress'
 import { getSettings, getSettingsOrDefault } from './db/settings'
 import {
   paginate,
+  paginateByDisplayUnits,
+  buildPageOffsets,
+  readerBarTextUnits,
   selectPageForOffset,
   resolveChapterJumpPageIndex,
   isBlankPage,
@@ -36,7 +39,8 @@ import {
   initReaderBar,
   updateReaderBar,
   setReaderBarVisible,
-  getReaderBarWidth
+  getReaderBarWidth,
+  getReaderBarMetrics
 } from './readerBar'
 
 /**
@@ -69,11 +73,11 @@ const AUTO_PAGE_INTERVAL_MS = 6000
 let tray: Tray | null = null
 let state: MenuBarState | null = null
 let cachedPages: string[] = []
+let cachedPageOffsets: number[] = []
 let cachedBookText: string | null = null
 let cachedBookKey: string | null = null
 let cachedChapters: Chapter[] = []
 let cachedChaptersBookId: number | null = null
-let cachedEffectiveChars = 20
 let cachedMenuBarDisplayUnits: number = MENU_BAR_DISPLAY_FALLBACK
 let onNeedChooseNovel: (() => void) | null = null
 let persistTimer: ReturnType<typeof setTimeout> | null = null
@@ -210,6 +214,7 @@ export function setState(newState: MenuBarState): void {
   if (bookChanged) {
     cachedBookText = null
     cachedPages = []
+    cachedPageOffsets = []
     cachedBookKey = null
     cachedChapters = []
     cachedChaptersBookId = null
@@ -408,9 +413,13 @@ export async function loadBookPages(preloadedText?: string | null): Promise<void
   const settings = getSettingsOrDefault()
   const suffixSample = suffixSampleForPaging(settings.showPageNumber)
   const measuredUnits = isFloatingBarPlatform()
-    ? estimateReaderBarDisplayUnits(getReaderBarWidth(), settings.barFontSize)
+    ? estimateReaderBarDisplayUnits(
+        getReaderBarWidth(),
+        settings.barFontSize,
+        getReaderBarMetrics()
+      )
     : safeTrayDisplayUnits(resolveMenuBarDisplayUnits(tray, suffixSample))
-  const unitsKey = displayUnitsCacheKey(measuredUnits)
+  const unitsKey = isFloatingBarPlatform() ? measuredUnits : displayUnitsCacheKey(measuredUnits)
   const fontPart = isFloatingBarPlatform() ? `:f${settings.barFontSize}` : ''
   const key = `${state.bookId}:${settings.charsPerPage}:${settings.preferredEncoding}:${settings.showPageNumber}:u${unitsKey}${fontPart}`
   if (cachedBookKey === key && cachedPages.length > 0) return
@@ -428,14 +437,37 @@ export async function loadBookPages(preloadedText?: string | null): Promise<void
 
   cachedMenuBarDisplayUnits = measuredUnits
   cachedBookText = normalizeNovelText(text)
-  const effectiveChars = resolveEffectiveCharsPerPage(
-    cachedBookText.length,
-    settings.charsPerPage,
-    settings.showPageNumber,
-    measuredUnits
-  )
-  cachedEffectiveChars = Math.max(10, effectiveChars)
-  cachedPages = paginate(cachedBookText, effectiveChars)
+  if (isFloatingBarPlatform()) {
+    const charCeiling = Math.max(10, settings.charsPerPage)
+    const approxPages = Math.max(
+      1,
+      Math.ceil(cachedBookText.length / Math.max(10, Math.floor(measuredUnits / 2)))
+    )
+    // Only reserve page-number suffix width when enabled; do not waste space on '·完' across all pages.
+    let suffixUnits = settings.showPageNumber
+      ? readerBarTextUnits(`·${approxPages}/${approxPages}`)
+      : 0
+    let bodyUnits = Math.max(16, measuredUnits - suffixUnits)
+    let pages = paginateByDisplayUnits(cachedBookText, bodyUnits, charCeiling)
+    if (settings.showPageNumber && pages.length > approxPages) {
+      const nextSuffixUnits = readerBarTextUnits(`·${pages.length}/${pages.length}`)
+      if (nextSuffixUnits > suffixUnits) {
+        suffixUnits = nextSuffixUnits
+        bodyUnits = Math.max(16, measuredUnits - suffixUnits)
+        pages = paginateByDisplayUnits(cachedBookText, bodyUnits, charCeiling)
+      }
+    }
+    cachedPages = pages
+  } else {
+    const effectiveChars = resolveEffectiveCharsPerPage(
+      cachedBookText.length,
+      settings.charsPerPage,
+      settings.showPageNumber,
+      measuredUnits
+    )
+    cachedPages = paginate(cachedBookText, effectiveChars)
+  }
+  cachedPageOffsets = buildPageOffsets(cachedPages)
   cachedBookKey = key
   if (cachedChaptersBookId !== state.bookId) {
     cachedChapters = listChapters(state.bookId)
@@ -663,6 +695,7 @@ export async function switchToBook(
   cachedBookKey = null
   cachedBookText = null
   cachedPages = []
+  cachedPageOffsets = []
   cachedChapters = []
   cachedChaptersBookId = null
   const preloaded = opts?.skipChapterRefresh ? null : await refreshChaptersFromFile(bookId)
@@ -711,12 +744,11 @@ export function getCurrentPages(): string[] {
   return cachedPages
 }
 
-/** O(1) current character offset in cachedBookText (pages are fixed-width slices). */
+/** O(1) current character offset in cachedBookText (exact for both fixed and visual-width pages). */
 function currentCharOffset(): number {
   if (!state || cachedPages.length === 0) return 0
   const idx = Math.max(0, Math.min(state.pageIndex, cachedPages.length - 1))
-  const totalLen = cachedBookText?.length ?? idx * cachedEffectiveChars
-  return Math.min(idx * cachedEffectiveChars, totalLen)
+  return cachedPageOffsets[idx] ?? 0
 }
 
 /** Refresh chapterIndex from current page (for menu checkbox). Not on page hot path. */
@@ -919,6 +951,7 @@ export {
 } from './trayTitle'
 
 export {
+  isFloatingBarPlatform,
   applyReaderBarSettings,
   resetReaderBarPosition,
   destroyReaderBar

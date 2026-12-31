@@ -1,6 +1,6 @@
 {
   "name": "work-thief",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "macOS menu-bar & Windows floating-bar sneak-reading app for TXT novels.",
   "main": "out/main/index.js",
   "type": "module",

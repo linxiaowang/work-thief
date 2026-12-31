@@ -35,6 +35,7 @@ import {
   syncChapterIndexForMenu,
   reloadPagination,
   invalidatePaginationForDisplayChange,
+  isFloatingBarPlatform,
   resetReaderBarPosition,
   destroyReaderBar
 } from './menuBar'
@@ -201,14 +202,14 @@ function notifyStarted(): void {
     return
   }
   try {
-    const isMac = process.platform === 'darwin'
+    const floating = isFloatingBarPlatform()
     const n = new Notification({
-      title: isMac ? 'WorkThief 已在菜单栏' : 'WorkThief 已在系统托盘启动',
-      body: isMac
-        ? app.isPackaged
+      title: floating ? 'WorkThief 已在系统托盘启动' : 'WorkThief 已在菜单栏',
+      body: floating
+        ? '悬浮阅读条已就绪。左键/滚轮翻页，右键菜单，一键隐藏。'
+        : app.isPackaged
           ? '托盘已启动。左键翻页；右键菜单。无书时点标题选 TXT。'
           : '开发模式：Dock 可见；左键翻页；右键菜单。无书 → 点标题选 TXT。'
-        : '悬浮阅读条已就绪。左键/滚轮翻页，右键菜单，Ctrl+Alt+M 一键隐藏。'
     })
     n.show()
     console.log('[WorkThief] startup Notification shown')

@@ -6,6 +6,7 @@ import { getSettings, updateSettings } from './db/settings'
 import {
   applyReaderBarSettings,
   getState,
+  isFloatingBarPlatform,
   reloadPagination,
   render
 } from './menuBar'
@@ -61,7 +62,7 @@ export function openSettingsWindow(): void {
 
   win = new BrowserWindow({
     width: 440,
-    height: process.platform === 'darwin' ? 600 : 710,
+    height: isFloatingBarPlatform() ? 710 : 600,
     useContentSize: true,
     autoHideMenuBar: true,
     resizable: false,
@@ -122,7 +123,7 @@ function settingsPayload() {
   const state = getState()
   const book = state && state.bookId > 0 ? getBook(state.bookId) : null
   return {
-    isMac: process.platform === 'darwin',
+    isMac: !isFloatingBarPlatform(),
     charsPerPage: s.charsPerPage,
     preferredEncoding: s.preferredEncoding,
     moyuText: s.moyuText,
@@ -200,7 +201,7 @@ export function wireSettingsIpc(): void {
         }
       }
       applyShortcuts()
-      if (process.platform !== 'darwin') {
+      if (isFloatingBarPlatform()) {
         applyReaderBarSettings()
       }
       const needReload =

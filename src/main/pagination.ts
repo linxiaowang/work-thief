@@ -27,6 +27,82 @@ export function paginate(text: string, maxChars: number = DEFAULT_CHARS_PER_PAGE
   return pages
 }
 
+/**
+ * Approximate visual width unit for a single character inside the floating reader bar
+ * (space ≈ 0.65, ASCII ≈ 1.15, curly quotes ≈ 1.3, CJK & fullwidth punctuation = 2.0).
+ */
+export function readerBarCharUnits(ch: string): number {
+  if (ch === ' ' || ch === '\t') return 0.65
+  const code = ch.codePointAt(0) ?? 0
+  if (code <= 0x7f) return 1.15
+  if (code >= 0x2018 && code <= 0x201f) return 1.3
+  return 2.0
+}
+
+/** Total approximate visual width units for a string in the floating reader bar. */
+export function readerBarTextUnits(text: string): number {
+  let units = 0
+  for (const ch of text) {
+    units += readerBarCharUnits(ch)
+  }
+  return units
+}
+
+/**
+ * Variable-length pagination packed by visual width units (with a hard char ceiling).
+ * Guarantees `pages.join('') === normalizeNovelText(text)` with no dropped/duplicated chars.
+ */
+export function paginateByDisplayUnits(
+  text: string,
+  maxDisplayUnits: number,
+  maxChars: number = 120
+): string[] {
+  const unitLimit = Math.max(16, maxDisplayUnits)
+  const charLimit = Math.max(10, maxChars)
+  const normalized = normalizeNovelText(text)
+  if (!normalized) return []
+
+  const pages: string[] = []
+  let start = 0
+  let i = 0
+  let units = 0
+  let count = 0
+
+  while (i < normalized.length) {
+    const cp = normalized.codePointAt(i) ?? 0
+    const step = cp > 0xffff ? 2 : 1
+    const ch = normalized.slice(i, i + step)
+    const w = readerBarCharUnits(ch)
+
+    if (count > 0 && (units + w > unitLimit || count >= charLimit)) {
+      pages.push(normalized.slice(start, i))
+      start = i
+      units = 0
+      count = 0
+    }
+
+    units += w
+    count += 1
+    i += step
+  }
+
+  if (start < normalized.length) {
+    pages.push(normalized.slice(start))
+  }
+  return pages
+}
+
+/** Build exact start character offsets for each page (`offsets[i] = sum of pages[0..i-1].length`). */
+export function buildPageOffsets(pages: string[]): number[] {
+  const offsets = new Array<number>(pages.length)
+  let acc = 0
+  for (let i = 0; i < pages.length; i++) {
+    offsets[i] = acc
+    acc += pages[i].length
+  }
+  return offsets
+}
+
 /** The normalized reading string that paginate slices (pages.join('') === this). */
 export function readingTextOf(text: string): string {
   return normalizeNovelText(text)

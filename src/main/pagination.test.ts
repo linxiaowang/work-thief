@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   paginate,
+  paginateByDisplayUnits,
+  buildPageOffsets,
+  readerBarTextUnits,
   selectPageForOffset,
   readingTextOf,
   resolveChapterJumpPageIndex,
@@ -249,5 +252,51 @@ describe('long book jump ~1000+ then next pages (Shawn repro)', () => {
       buildPageSuffix(pageIndex, pages.length, { showPageNumber: false, isLast: false })
     )
     expect(truncateForMenuBar(titleOut).length).toBeGreaterThan(0)
+  })
+})
+
+describe('paginateByDisplayUnits + buildPageOffsets', () => {
+  it('joins back to exact normalized text with no overlap or loss', () => {
+    const raw =
+      '回来的，”那人说道：“厂长让把境山那边的事给咱们壁垒起来。' +
+      'Meanwhile, HTTP 200 OK arrived in 12ms! 继续下一段文字测试。'
+    const reading = readingTextOf(raw)
+    const pages = paginateByDisplayUnits(raw, 40, 120)
+    expect(pages.length).toBeGreaterThan(1)
+    expect(pages.join('')).toBe(reading)
+    for (const p of pages) {
+      expect(readerBarTextUnits(p)).toBeLessThanOrEqual(40)
+    }
+  })
+
+  it('packs more ASCII/punctuation characters than pure CJK for the same unit budget', () => {
+    const cjk = '甲'.repeat(80)
+    const mixed = 'a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,'.repeat(3)
+    const cjkPages = paginateByDisplayUnits(cjk, 40, 120)
+    const mixedPages = paginateByDisplayUnits(mixed, 40, 120)
+    expect(mixedPages[0].length).toBeGreaterThan(cjkPages[0].length)
+  })
+
+  it('respects maxChars ceiling even for narrow ASCII text', () => {
+    const narrow = 'a'.repeat(100)
+    const pages = paginateByDisplayUnits(narrow, 200, 25)
+    expect(pages.join('')).toBe(narrow)
+    for (const p of pages) {
+      expect(p.length).toBeLessThanOrEqual(25)
+    }
+  })
+
+  it('computes exact offsets matching selectPageForOffset round-trip', () => {
+    const raw = '测试，”“：abc 123 汉字混合分页！'.repeat(8)
+    const pages = paginateByDisplayUnits(raw, 36, 120)
+    const offsets = buildPageOffsets(pages)
+    expect(offsets.length).toBe(pages.length)
+    expect(offsets[0]).toBe(0)
+    for (let i = 0; i < pages.length; i++) {
+      expect(selectPageForOffset(pages, offsets[i]).pageIndex).toBe(i)
+      if (i > 0) {
+        expect(offsets[i]).toBe(offsets[i - 1] + pages[i - 1].length)
+      }
+    }
   })
 })

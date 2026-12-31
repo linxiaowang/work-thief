@@ -256,6 +256,7 @@
       <span>背景不透明度</span>
       <input id="barBgOpacity" type="range" min="0" max="100" step="1" />
       <span id="barBgOpacityVal" class="opacity-val">65%</span>
+      <button id="presetTransparent" class="small" type="button">纯透明</button>
     </div>
     <div class="bar-row">
       <span>文字颜色</span>
@@ -349,6 +350,10 @@
     document.getElementById('barBgOpacity').addEventListener('input', (e) => {
       document.getElementById('barBgOpacityVal').textContent = `${e.target.value}%`
     })
+    document.getElementById('presetTransparent').onclick = () => {
+      document.getElementById('barBgOpacity').value = '0'
+      document.getElementById('barBgOpacityVal').textContent = '0%'
+    }
     document.getElementById('presetLight').onclick = () => {
       document.getElementById('barTextColor').value = '#f2f2f7'
     }

@@ -1,7 +1,12 @@
 import { app, Menu, MenuItemConstructorOptions } from 'electron'
 import { listBooks, getBook, touchBookOpened } from './db/books'
 import { listChapters } from './db/chapters'
-import { getState, getCurrentPages, isAutoPageEnabled } from './menuBar'
+import {
+  getState,
+  getCurrentPages,
+  isAutoPageEnabled,
+  isFloatingBarPlatform
+} from './menuBar'
 import {
   friendlyAccel,
   getHotkeyAccelerators,
@@ -211,7 +216,7 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
     click: cb.onToggleAutoPage
   })
 
-  if (process.platform !== 'darwin' && cb.onResetBarPosition) {
+  if (isFloatingBarPlatform() && cb.onResetBarPosition) {
     items.push({
       label: '重置阅读条位置',
       click: cb.onResetBarPosition
@@ -252,14 +257,13 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
 
   items.push({ type: 'separator' })
 
-  const bossLabel =
-    process.platform === 'darwin'
-      ? state?.hidden
-        ? 'Boss：显示小说'
-        : 'Boss：伪装'
-      : state?.hidden
-        ? '显示阅读条'
-        : '隐藏阅读条'
+  const bossLabel = isFloatingBarPlatform()
+    ? state?.hidden
+      ? '显示阅读条'
+      : '隐藏阅读条'
+    : state?.hidden
+      ? 'Boss：显示小说'
+      : 'Boss：伪装'
   items.push({
     label: `${bossLabel}　${friendlyAccel(hotkeys.toggleHidden)}`,
     click: cb.onToggleHidden

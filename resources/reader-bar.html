@@ -16,70 +16,227 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
     }
     .bar {
+      position: relative;
       display: flex;
       align-items: center;
       width: 100%;
       height: 100%;
       border-radius: 6px;
-      padding: 0 8px 0 2px;
+      padding: 0 11px;
       background: rgba(24, 24, 28, 0.65);
       border: 1px solid rgba(255, 255, 255, 0.08);
+      cursor: grab;
       transition: background 120ms ease, border-color 120ms ease;
     }
-    .grip {
-      width: 12px;
-      height: 100%;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      -webkit-app-region: drag;
-      cursor: move;
-      opacity: 0;
-      transition: opacity 150ms ease;
-    }
-    .bar:hover .grip {
-      opacity: 0.65;
-    }
-    .grip-dots {
-      width: 4px;
-      height: 12px;
-      background-image: radial-gradient(circle, currentColor 1px, transparent 1.2px);
-      background-size: 4px 4px;
-      background-repeat: repeat-y;
+    .bar.dragging {
+      cursor: grabbing;
     }
     .text {
       flex: 1;
       min-width: 0;
       white-space: nowrap;
       overflow: hidden;
-      text-overflow: ellipsis;
       font-size: 13px;
-      line-height: 1;
+      line-height: 1.25;
       color: #f2f2f7;
-      -webkit-app-region: no-drag;
-      cursor: pointer;
+      -webkit-font-smoothing: antialiased;
+    }
+    .text-inner {
+      display: inline-block;
+      transform-origin: left center;
+      white-space: nowrap;
+    }
+    .resize-handle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 8px;
+      cursor: ew-resize;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .resize-handle.left { left: 0; }
+    .resize-handle.right { right: 0; }
+    .resize-handle::after {
+      content: '';
+      width: 2px;
+      height: 12px;
+      border-radius: 2px;
+      background: currentColor;
+      opacity: 0;
+      transition: opacity 120ms ease;
+    }
+    .resize-handle:hover::after,
+    .resize-handle.active::after {
+      opacity: 0.65;
     }
   </style>
 </head>
 <body>
   <div id="bar" class="bar">
-    <div id="grip" class="grip" title="拖动移动位置"><div class="grip-dots"></div></div>
-    <div id="text" class="text">WorkThief</div>
+    <div id="resizeLeft" class="resize-handle left" title="拖动调整宽度"></div>
+    <div id="text" class="text"><span id="textInner" class="text-inner">WorkThief</span></div>
+    <div id="resizeRight" class="resize-handle right" title="拖动调整宽度"></div>
   </div>
   <script>
     const { ipcRenderer } = require('electron')
     const barEl = document.getElementById('bar')
     const textEl = document.getElementById('text')
-    const gripEl = document.getElementById('grip')
+    const textInnerEl = document.getElementById('textInner')
+    const resizeLeftEl = document.getElementById('resizeLeft')
+    const resizeRightEl = document.getElementById('resizeRight')
 
+    const measureCanvas = document.createElement('canvas')
+    const measureCtx = measureCanvas.getContext('2d')
+    let lastAvailPx = -1
+    let lastCjkPx = -1
+
+    function fitTextNoEllipsis() {
+      if (!textEl || !textInnerEl) return
+      textInnerEl.style.transform = ''
+      const avail = textEl.clientWidth
+      const actual = textInnerEl.scrollWidth
+      if (avail > 0 && actual > avail) {
+        const scale = avail / actual
+        textInnerEl.style.transform = `scaleX(${scale.toFixed(4)})`
+      }
+    }
+
+    function reportMetrics() {
+      const availPx = textEl.clientWidth
+      if (!availPx || availPx < 40 || !measureCtx) return
+      const cs = getComputedStyle(textEl)
+      measureCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+      const cjkPx = Math.max(
+        measureCtx.measureText('国').width,
+        measureCtx.measureText('，').width,
+        measureCtx.measureText('？').width
+      )
+      if (!cjkPx || cjkPx < 6) return
+      if (Math.abs(availPx - lastAvailPx) >= 2 || Math.abs(cjkPx - lastCjkPx) >= 0.25) {
+        lastAvailPx = availPx
+        lastCjkPx = cjkPx
+        ipcRenderer.send('bar:metrics', { availPx, cjkPx })
+      }
+    }
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        fitTextNoEllipsis()
+        reportMetrics()
+      })
+      ro.observe(textEl)
+    }
+    window.addEventListener('load', () => {
+      fitTextNoEllipsis()
+      reportMetrics()
+    })
+
+    // Left/right edge resize handles
+    function wireResizeHandle(el, side) {
+      let resizing = false
+      let pointerId = null
+
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        resizing = true
+        pointerId = e.pointerId
+        el.classList.add('active')
+        try {
+          el.setPointerCapture(e.pointerId)
+        } catch {
+          // ignore
+        }
+        ipcRenderer.send('bar:resize-start', side)
+      })
+
+      el.addEventListener('pointermove', (e) => {
+        if (!resizing || e.pointerId !== pointerId) return
+        e.stopPropagation()
+        ipcRenderer.send('bar:resize-move', side)
+      })
+
+      function endResize(e) {
+        if (!resizing || e.pointerId !== pointerId) return
+        e.stopPropagation()
+        resizing = false
+        pointerId = null
+        el.classList.remove('active')
+        try {
+          el.releasePointerCapture(e.pointerId)
+        } catch {
+          // ignore
+        }
+        ipcRenderer.send('bar:resize-end')
+      }
+
+      el.addEventListener('pointerup', endResize)
+      el.addEventListener('pointercancel', endResize)
+    }
+
+    wireResizeHandle(resizeLeftEl, 'left')
+    wireResizeHandle(resizeRightEl, 'right')
+
+    // Full-bar drag + click disambiguation
     let lastWheelAt = 0
+    let pointerDown = false
+    let activePointerId = null
+    let startX = 0
+    let startY = 0
+    let dragging = false
 
-    textEl.addEventListener('click', (e) => {
-      if (e.button === 0) {
-        ipcRenderer.send('bar:click')
+    const DRAG_THRESHOLD_PX = 4
+
+    barEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return
+      pointerDown = true
+      activePointerId = e.pointerId
+      startX = e.screenX
+      startY = e.screenY
+      dragging = false
+      try {
+        barEl.setPointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+      ipcRenderer.send('bar:drag-start')
+    })
+
+    barEl.addEventListener('pointermove', (e) => {
+      if (!pointerDown || e.pointerId !== activePointerId) return
+      if (!dragging && Math.hypot(e.screenX - startX, e.screenY - startY) >= DRAG_THRESHOLD_PX) {
+        dragging = true
+        barEl.classList.add('dragging')
+      }
+      if (dragging) {
+        ipcRenderer.send('bar:drag-move')
       }
     })
+
+    function endPointer(e) {
+      if (!pointerDown || e.pointerId !== activePointerId) return
+      const wasDragging = dragging
+      pointerDown = false
+      dragging = false
+      activePointerId = null
+      barEl.classList.remove('dragging')
+      try {
+        barEl.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+      if (wasDragging) {
+        ipcRenderer.send('bar:drag-end')
+      } else if (e.type === 'pointerup' && e.button === 0) {
+        ipcRenderer.send('bar:click')
+      }
+    }
+
+    barEl.addEventListener('pointerup', endPointer)
+    barEl.addEventListener('pointercancel', endPointer)
 
     window.addEventListener('contextmenu', (e) => {
       e.preventDefault()
@@ -108,11 +265,12 @@
         : 13
       const color = payload.textColor || '#f2f2f7'
 
-      textEl.textContent = payload.text || '…'
+      textInnerEl.textContent = payload.text || '…'
       textEl.title = payload.tooltip || payload.text || ''
       textEl.style.fontSize = `${fontSize}px`
       textEl.style.color = color
-      gripEl.style.color = color
+      resizeLeftEl.style.color = color
+      resizeRightEl.style.color = color
 
       barEl.style.background = `rgba(24, 24, 28, ${alpha})`
       barEl.style.borderColor = alpha > 0.05 ? 'rgba(255, 255, 255, 0.08)' : 'transparent'
@@ -125,6 +283,9 @@
       } else {
         textEl.style.textShadow = 'none'
       }
+
+      fitTextNoEllipsis()
+      reportMetrics()
     })
 
     function isLightHex(hex) {
