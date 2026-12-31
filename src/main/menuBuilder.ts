@@ -20,6 +20,7 @@ export interface ContextMenuCallbacks {
   onJumpToChapter: (idx: number) => void
   onToggleHidden: () => void
   onToggleAutoPage: () => void
+  onResetBarPosition?: () => void
   onToggleOpenAtLogin: () => void
   onRebindHotkey: (binding: HotkeyBinding) => void
   onResetHotkeys: () => void
@@ -36,7 +37,11 @@ function appVersionLabel(): string {
 
 function getOpenAtLogin(): boolean {
   try {
-    return app.getLoginItemSettings().openAtLogin
+    const opts =
+      process.platform === 'win32'
+        ? { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }
+        : undefined
+    return app.getLoginItemSettings(opts).openAtLogin
   } catch {
     return false
   }
@@ -206,6 +211,13 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
     click: cb.onToggleAutoPage
   })
 
+  if (process.platform !== 'darwin' && cb.onResetBarPosition) {
+    items.push({
+      label: '重置阅读条位置',
+      click: cb.onResetBarPosition
+    })
+  }
+
   if (currentBook && chapters.length > 1) {
     const activeChapter = state?.chapterIndex ?? -1
     const chapterItem = (c: (typeof chapters)[number]): MenuItemConstructorOptions => ({
@@ -240,8 +252,16 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
 
   items.push({ type: 'separator' })
 
+  const bossLabel =
+    process.platform === 'darwin'
+      ? state?.hidden
+        ? 'Boss：显示小说'
+        : 'Boss：伪装'
+      : state?.hidden
+        ? '显示阅读条'
+        : '隐藏阅读条'
   items.push({
-    label: `${state?.hidden ? 'Boss：显示小说' : 'Boss：伪装'}　${friendlyAccel(hotkeys.toggleHidden)}`,
+    label: `${bossLabel}　${friendlyAccel(hotkeys.toggleHidden)}`,
     click: cb.onToggleHidden
   })
 

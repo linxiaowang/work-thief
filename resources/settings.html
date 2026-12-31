@@ -154,6 +154,60 @@
       min-width: 92px;
       text-align: center;
     }
+    .win-bar {
+      margin-top: 12px;
+      padding: 10px 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: none;
+    }
+    .win-bar.visible {
+      display: block;
+    }
+    .win-bar .title {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    .bar-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .bar-row span {
+      font-size: 12px;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .bar-row input[type="number"] {
+      width: 72px;
+    }
+    .bar-row input[type="range"] {
+      flex: 1;
+    }
+    .color-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .color-controls input[type="color"] {
+      width: 32px;
+      height: 24px;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: transparent;
+      cursor: pointer;
+    }
+    .opacity-val {
+      min-width: 36px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted) !important;
+    }
   </style>
 </head>
 <body>
@@ -168,7 +222,7 @@
 
   <label>每页最多字数 (page_size 上限)</label>
   <input id="charsPerPage" type="number" min="20" max="120" step="1" />
-  <div class="hint">实际每页字数随菜单栏可用宽度自动变短或变长，此项仅为上限</div>
+  <div class="hint" id="charsHint">实际每页字数随菜单栏可用宽度自动变短或变长，此项仅为上限</div>
 
   <label>编码</label>
   <select id="encoding">
@@ -179,17 +233,39 @@
 
   <label>Boss 伪装文字 (moyu_text)</label>
   <input id="moyuText" type="text" placeholder="留空则显示当前时间 HH:mm" />
-  <div class="hint">Boss Key 在小说文字与伪装文字之间切换（不会只清空标题）</div>
+  <div class="hint" id="bossHint">Boss Key 在小说文字与伪装文字之间切换（不会只清空标题）</div>
 
   <div class="checks">
     <label class="check">
       <input id="showPageNumber" type="checkbox" />
-      在菜单栏显示页码（当前页 / 总页）
+      <span id="pageNumLabel">在菜单栏显示页码（当前页 / 总页）</span>
     </label>
     <label class="check">
       <input id="openAtLogin" type="checkbox" />
       开机自动启动 WorkThief
     </label>
+  </div>
+
+  <div id="winBarSection" class="win-bar">
+    <div class="title">悬浮阅读条样式（Windows）</div>
+    <div class="bar-row">
+      <span>字号 (px)</span>
+      <input id="barFontSize" type="number" min="11" max="22" step="1" />
+    </div>
+    <div class="bar-row">
+      <span>背景不透明度</span>
+      <input id="barBgOpacity" type="range" min="0" max="100" step="1" />
+      <span id="barBgOpacityVal" class="opacity-val">65%</span>
+    </div>
+    <div class="bar-row">
+      <span>文字颜色</span>
+      <div class="color-controls">
+        <input id="barTextColor" type="color" value="#f2f2f7" />
+        <button id="presetLight" class="small" type="button">浅灰</button>
+        <button id="presetWhite" class="small" type="button">纯白</button>
+        <button id="presetDark" class="small" type="button">深色</button>
+      </div>
+    </div>
   </div>
 
   <div class="hotkeys">
@@ -209,7 +285,7 @@
       <span class="hotkey-label">Boss 伪装</span>
       <button id="hkBoss" class="small hotkey-btn" type="button">—</button>
     </div>
-    <div class="hint">章节跳转仅在右键菜单；全局热键需开启「系统设置 → 隐私 → 辅助功能」</div>
+    <div class="hint" id="hotkeyHint">章节跳转仅在右键菜单；全局热键需开启「系统设置 → 隐私 → 辅助功能」</div>
   </div>
 
   <div class="actions">
@@ -221,6 +297,7 @@
     const { ipcRenderer } = require('electron')
 
     function apply(data) {
+      const isMac = data.isMac !== false
       document.getElementById('novelPath').value = data.novelPath || ''
       document.getElementById('novelTitle').textContent = data.novelTitle || ''
       document.getElementById('charsPerPage').value = data.charsPerPage ?? 80
@@ -231,17 +308,55 @@
       document.getElementById('hkPrev').textContent = data.hotkeyPrevPage || '—'
       document.getElementById('hkNext').textContent = data.hotkeyNextPage || '—'
       document.getElementById('hkBoss').textContent = data.hotkeyToggleHidden || '—'
+
+      const winSection = document.getElementById('winBarSection')
+      winSection.classList.toggle('visible', !isMac)
+      if (!isMac) {
+        document.getElementById('charsHint').textContent =
+          '实际每页字数随阅读条宽度自动调整，此项仅为上限'
+        document.getElementById('bossHint').textContent =
+          'Boss Key 一键隐藏悬浮阅读条（伪装文字仅用于托盘悬停提示）'
+        document.getElementById('pageNumLabel').textContent =
+          '在阅读条显示页码（当前页 / 总页）'
+        document.getElementById('hotkeyHint').textContent =
+          '章节跳转仅在右键菜单；可拖动阅读条左缘移动位置、左右拉宽改变字数'
+
+        document.getElementById('barFontSize').value = data.barFontSize ?? 13
+        const pct = Math.round(((data.barBgOpacity ?? 0.65) * 100))
+        document.getElementById('barBgOpacity').value = String(pct)
+        document.getElementById('barBgOpacityVal').textContent = `${pct}%`
+        document.getElementById('barTextColor').value = data.barTextColor || '#f2f2f7'
+      }
     }
 
     async function saveAndClose() {
-      await ipcRenderer.invoke('settings:save', {
+      const payload = {
         charsPerPage: Number(document.getElementById('charsPerPage').value),
         preferredEncoding: document.getElementById('encoding').value,
         moyuText: document.getElementById('moyuText').value,
         showPageNumber: document.getElementById('showPageNumber').checked,
         openAtLogin: document.getElementById('openAtLogin').checked
-      })
+      }
+      if (document.getElementById('winBarSection').classList.contains('visible')) {
+        payload.barFontSize = Number(document.getElementById('barFontSize').value)
+        payload.barBgOpacity = Number(document.getElementById('barBgOpacity').value) / 100
+        payload.barTextColor = document.getElementById('barTextColor').value
+      }
+      await ipcRenderer.invoke('settings:save', payload)
       ipcRenderer.invoke('settings:close')
+    }
+
+    document.getElementById('barBgOpacity').addEventListener('input', (e) => {
+      document.getElementById('barBgOpacityVal').textContent = `${e.target.value}%`
+    })
+    document.getElementById('presetLight').onclick = () => {
+      document.getElementById('barTextColor').value = '#f2f2f7'
+    }
+    document.getElementById('presetWhite').onclick = () => {
+      document.getElementById('barTextColor').value = '#ffffff'
+    }
+    document.getElementById('presetDark').onclick = () => {
+      document.getElementById('barTextColor').value = '#1d1d1f'
     }
 
     ipcRenderer.on('settings:data', (_e, data) => apply(data))

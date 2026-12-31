@@ -37,3 +37,20 @@ mac:
 dmg:
   sign: false
   writeUpdateInfo: false
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-Win-Setup.${ext}
+  shortcutName: WorkThief
+portable:
+  artifactName: ${productName}-Win-Portable.${ext}

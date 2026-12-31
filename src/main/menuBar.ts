@@ -1,4 +1,6 @@
-import { Tray, nativeImage } from 'electron'
+import { app, Tray, nativeImage } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Chapter } from '@shared/types'
 import { getBook, listBooks, deleteBook, updateBookParseMeta } from './db/books'
 import { listChapters, getChapter, replaceChapters } from './db/chapters'
@@ -25,9 +27,17 @@ import {
 import {
   displayUnitsCacheKey,
   resolveMenuBarDisplayUnits,
+  estimateReaderBarDisplayUnits,
   suffixSampleForPaging,
   MENU_BAR_DISPLAY_FALLBACK
 } from './menuBarMeasure'
+import {
+  isFloatingBarPlatform,
+  initReaderBar,
+  updateReaderBar,
+  setReaderBarVisible,
+  getReaderBarWidth
+} from './readerBar'
 
 /**
  * MenuBar — owns the macOS menu bar item and all reading state.
@@ -90,7 +100,76 @@ export function setRightClickHandler(fn: () => void): void {
   onRightClickMenu = fn
 }
 
+function resolveTrayIcon(): Electron.NativeImage {
+  const candidates = [
+    join(process.cwd(), 'resources/icon.png'),
+    join(app.getAppPath(), 'resources/icon.png'),
+    join(__dirname, '../../resources/icon.png'),
+    join(process.cwd(), 'resources/tray-icon.png'),
+    join(app.getAppPath(), 'resources/tray-icon.png'),
+    join(__dirname, '../../resources/tray-icon.png')
+  ]
+  for (const p of candidates) {
+    if (!existsSync(p)) continue
+    try {
+      const img = nativeImage.createFromPath(p)
+      if (!img.isEmpty()) {
+        return img.resize({ width: 16, height: 16 })
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return nativeImage.createEmpty()
+}
+
 export function initTray(): void {
+  if (isFloatingBarPlatform()) {
+    tray = new Tray(resolveTrayIcon())
+    tray.setToolTip('WorkThief')
+    tray.on('click', () => {
+      if (!state || state.bookId < 0) {
+        onNeedChooseNovel?.()
+      } else {
+        toggleHidden()
+      }
+    })
+    tray.on('right-click', () => {
+      onRightClickMenu?.()
+    })
+
+    initReaderBar({
+      onClick: () => {
+        if (!state || state.bookId < 0) {
+          onNeedChooseNovel?.()
+        } else {
+          void nextPage().catch((err) => {
+            console.error('[WorkThief] nextPage (readerBar click) failed:', err)
+          })
+        }
+      },
+      onPrevPage: () => {
+        void prevPage().catch((err) => {
+          console.error('[WorkThief] prevPage (readerBar wheel) failed:', err)
+        })
+      },
+      onNextPage: () => {
+        void nextPage().catch((err) => {
+          console.error('[WorkThief] nextPage (readerBar wheel) failed:', err)
+        })
+      },
+      onContextMenu: () => {
+        onRightClickMenu?.()
+      },
+      onResized: () => {
+        invalidatePaginationForDisplayChange()
+        void reloadPagination()
+      }
+    })
+    updateReaderBar({ text: EMPTY_HINT, tooltip: 'WorkThief' })
+    return
+  }
+
   // macOS text status item: empty image + setTitle (no menu bar icon).
   tray = new Tray(nativeImage.createEmpty())
   tray.setIgnoreDoubleClickEvents(true)
@@ -141,6 +220,52 @@ export function setState(newState: MenuBarState): void {
 
 export function render(): void {
   if (!tray || !state) return
+  if (isFloatingBarPlatform()) {
+    stopDisguiseClock()
+    if (state.hidden) {
+      setReaderBarVisible(false)
+      const raw = getSettingsOrDefault().moyuText?.trim() ?? ''
+      try {
+        tray.setToolTip(resolveDisguiseText(raw))
+      } catch {
+        // ignore
+      }
+      return
+    }
+    setReaderBarVisible(true)
+    if (state.bookId < 0) {
+      updateReaderBar({ text: EMPTY_HINT, tooltip: 'WorkThief' })
+      try {
+        tray.setToolTip(EMPTY_HINT)
+      } catch {
+        // ignore
+      }
+      return
+    }
+    const page = cachedPages[state.pageIndex]
+    if (page == null || isBlankPage(page)) {
+      updateReaderBar({ text: '…', tooltip: 'WorkThief' })
+      return
+    }
+    const settings = getSettingsOrDefault()
+    const total = cachedPages.length
+    const isLast = total > 0 && state.pageIndex >= total - 1
+    const barSuffix = menuBarTitleSuffix(state.pageIndex, total, {
+      showPageNumber: settings.showPageNumber,
+      isLast
+    })
+    const title = composeReadingTitle(page, barSuffix)
+    const pageHint = total > 0 ? `${state.pageIndex + 1}/${total}` : ''
+    const tip = pageHint ? `${page}  (${pageHint})` : page
+    updateReaderBar({ text: title, tooltip: tip })
+    try {
+      tray.setToolTip(tip)
+    } catch {
+      // ignore
+    }
+    return
+  }
+
   if (state.hidden) {
     const raw = getSettingsOrDefault().moyuText?.trim() ?? ''
     setTrayTitle(resolveDisguiseText(raw))
@@ -282,11 +407,12 @@ export async function loadBookPages(preloadedText?: string | null): Promise<void
   if (!state || state.bookId < 0) return
   const settings = getSettingsOrDefault()
   const suffixSample = suffixSampleForPaging(settings.showPageNumber)
-  const measuredUnits = safeTrayDisplayUnits(
-    resolveMenuBarDisplayUnits(tray, suffixSample)
-  )
+  const measuredUnits = isFloatingBarPlatform()
+    ? estimateReaderBarDisplayUnits(getReaderBarWidth(), settings.barFontSize)
+    : safeTrayDisplayUnits(resolveMenuBarDisplayUnits(tray, suffixSample))
   const unitsKey = displayUnitsCacheKey(measuredUnits)
-  const key = `${state.bookId}:${settings.charsPerPage}:${settings.preferredEncoding}:${settings.showPageNumber}:u${unitsKey}`
+  const fontPart = isFloatingBarPlatform() ? `:f${settings.barFontSize}` : ''
+  const key = `${state.bookId}:${settings.charsPerPage}:${settings.preferredEncoding}:${settings.showPageNumber}:u${unitsKey}${fontPart}`
   if (cachedBookKey === key && cachedPages.length > 0) return
 
   const book = getBook(state.bookId)
@@ -665,8 +791,42 @@ function persistProgress(): void {
   upsertProgress(state.bookId, state.chapterIndex, fraction)
 }
 
+/** Show transient hint text (hotkey waiting / updated) on the active surface. */
+export function showTransientStatus(text: string): void {
+  if (isFloatingBarPlatform()) {
+    updateReaderBar({ text: truncateForMenuBar(text, 80), tooltip: text })
+    if (tray) {
+      try {
+        tray.setToolTip(text)
+      } catch {
+        // ignore
+      }
+    }
+    return
+  }
+  if (!tray) return
+  try {
+    tray.setTitle(text)
+    tray.setToolTip(text)
+  } catch {
+    // ignore
+  }
+}
+
 /** setTitle with empty-getTitle retry at 16 chars (hints / errors / disguise). */
 function setTrayTitle(text: string): void {
+  if (isFloatingBarPlatform()) {
+    const clean = truncateForMenuBar(text, 80) || '…'
+    updateReaderBar({ text: clean, tooltip: text })
+    if (tray) {
+      try {
+        tray.setToolTip(text)
+      } catch {
+        // ignore
+      }
+    }
+    return
+  }
   if (!tray) return
   let primary = truncateForMenuBar(text, MENU_BAR_TITLE_MAX)
   // Never blank the menu bar — whitespace-only input becomes a visible placeholder.
@@ -757,4 +917,10 @@ export {
   composeReadingTitle,
   resolveEffectiveCharsPerPage
 } from './trayTitle'
+
+export {
+  applyReaderBarSettings,
+  resetReaderBarPosition,
+  destroyReaderBar
+} from './readerBar'
 

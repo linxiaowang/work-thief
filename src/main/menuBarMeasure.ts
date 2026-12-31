@@ -49,3 +49,17 @@ export function displayUnitsCacheKey(units: number): number {
 export function suffixSampleForPaging(showPageNumber: boolean): string {
   return worstMenuBarSuffixForPaging(9999, showPageNumber)
 }
+
+/**
+ * Estimate half-width display units that fit inside the Windows floating reader bar.
+ */
+export function estimateReaderBarDisplayUnits(
+  barWidthPx: number,
+  fontSizePx: number = 13
+): number {
+  const safeWidth = Number.isFinite(barWidthPx) ? barWidthPx : 420
+  const safeFont = Number.isFinite(fontSizePx) ? Math.max(11, Math.min(22, fontSizePx)) : 13
+  const availPx = Math.max(120, safeWidth - 28)
+  const unitPx = Math.max(5.5, safeFont * 0.54)
+  return Math.max(24, Math.min(240, Math.floor(availPx / unitPx)))
+}

@@ -123,13 +123,15 @@ describe('shortcuts', () => {
     expect(copy).toContain('下一页')
     expect(copy).toContain('上一页')
     expect(copy).toContain('Boss')
-    expect(copy).toMatch(/⌥/)
+    expect(copy).toMatch(process.platform === 'darwin' ? /⌥/ : /Ctrl\+Alt/)
     expect(copy).toContain('M')
   })
 
-  it('friendlyAccel maps modifiers', () => {
-    expect(friendlyAccel('CommandOrControl+Alt+M')).toMatch(/⌥/)
-    expect(friendlyAccel('CommandOrControl+Alt+M')).toContain('M')
+  it('friendlyAccel maps modifiers per platform', () => {
+    expect(friendlyAccel('CommandOrControl+Alt+M', 'darwin')).toBe('⌘⌥M')
+    expect(friendlyAccel('CommandOrControl+Alt+M', 'win32')).toBe('Ctrl+Alt+M')
+    expect(friendlyAccel('CommandOrControl+Alt+.', 'win32')).toBe('Ctrl+Alt+.')
+    expect(friendlyAccel('Shift+Command+K', 'win32')).toBe('Shift+Win+K')
   })
 
   it('normalizeAccelerator canonicalizes aliases', () => {

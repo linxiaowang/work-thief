@@ -12,6 +12,10 @@ const MIGRATED_PAGE_NUMBER_OFF_KEY = 'migrated_page_number_off'
 
 const MIN_CHARS = 20
 const MAX_CHARS = 120
+const MIN_BAR_WIDTH = 220
+const MAX_BAR_WIDTH = 1200
+const MIN_BAR_FONT_SIZE = 11
+const MAX_BAR_FONT_SIZE = 22
 
 /**
  * In-memory cache keyed by the active SQLite Database instance so hot-path
@@ -104,6 +108,24 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   if (patch.showPageNumber !== undefined) {
     merged.showPageNumber = Boolean(patch.showPageNumber)
   }
+  if (patch.barX !== undefined) {
+    merged.barX = normalizeCoord(patch.barX)
+  }
+  if (patch.barY !== undefined) {
+    merged.barY = normalizeCoord(patch.barY)
+  }
+  if (typeof patch.barWidth === 'number') {
+    merged.barWidth = clampBarWidth(patch.barWidth)
+  }
+  if (typeof patch.barFontSize === 'number') {
+    merged.barFontSize = clampBarFontSize(patch.barFontSize)
+  }
+  if (typeof patch.barBgOpacity === 'number') {
+    merged.barBgOpacity = clampBarBgOpacity(patch.barBgOpacity)
+  }
+  if (patch.barTextColor !== undefined) {
+    merged.barTextColor = normalizeHexColor(patch.barTextColor)
+  }
   const d = getDb()
   d.prepare(
     `INSERT INTO settings (key, value) VALUES (?, ?)
@@ -166,13 +188,46 @@ function mergeWithDefaults(parsed: Partial<AppSettings>): AppSettings {
     charsPerPage: clampChars(parsed.charsPerPage ?? d.charsPerPage),
     moyuText: parsed.moyuText ?? d.moyuText,
     showPageNumber: parsed.showPageNumber ?? d.showPageNumber,
-    preferredEncoding: normalizeEncoding(parsed.preferredEncoding ?? d.preferredEncoding)
+    preferredEncoding: normalizeEncoding(parsed.preferredEncoding ?? d.preferredEncoding),
+    barX: normalizeCoord(parsed.barX ?? d.barX),
+    barY: normalizeCoord(parsed.barY ?? d.barY),
+    barWidth: clampBarWidth(parsed.barWidth ?? d.barWidth),
+    barFontSize: clampBarFontSize(parsed.barFontSize ?? d.barFontSize),
+    barBgOpacity: clampBarBgOpacity(parsed.barBgOpacity ?? d.barBgOpacity),
+    barTextColor: normalizeHexColor(parsed.barTextColor ?? d.barTextColor)
   }
 }
 
 function clampChars(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_APP_SETTINGS.charsPerPage
   return Math.max(MIN_CHARS, Math.min(MAX_CHARS, Math.round(n)))
+}
+
+function clampBarWidth(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_APP_SETTINGS.barWidth
+  return Math.max(MIN_BAR_WIDTH, Math.min(MAX_BAR_WIDTH, Math.round(n)))
+}
+
+function clampBarFontSize(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_APP_SETTINGS.barFontSize
+  return Math.max(MIN_BAR_FONT_SIZE, Math.min(MAX_BAR_FONT_SIZE, Math.round(n)))
+}
+
+function clampBarBgOpacity(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_APP_SETTINGS.barBgOpacity
+  return Math.round(Math.max(0, Math.min(1, n)) * 100) / 100
+}
+
+function normalizeHexColor(v: unknown): string {
+  if (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim())) {
+    return v.trim().toLowerCase()
+  }
+  return DEFAULT_APP_SETTINGS.barTextColor
+}
+
+function normalizeCoord(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v)
+  return null
 }
 
 function normalizeEncoding(v: string): PreferredEncoding {

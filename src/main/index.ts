@@ -34,7 +34,9 @@ import {
   setRightClickHandler,
   syncChapterIndexForMenu,
   reloadPagination,
-  invalidatePaginationForDisplayChange
+  invalidatePaginationForDisplayChange,
+  resetReaderBarPosition,
+  destroyReaderBar
 } from './menuBar'
 import { buildContextMenu } from './menuBuilder'
 import { chooseNovel } from './chooseNovel'
@@ -96,6 +98,9 @@ app.whenReady().then(async () => {
     })
 
     // Tray first so a native crash / throw in db or watcher still leaves a menu-bar item.
+    if (process.platform !== 'darwin') {
+      Menu.setApplicationMenu(null)
+    }
     initTray()
     setRightClickHandler(() => {
       const tray = getTray()
@@ -158,6 +163,7 @@ app.on('before-quit', () => {
   stopDisguiseClock()
   flushPersistProgress()
   void closeWatcher()
+  destroyReaderBar()
   unregisterAllShortcuts()
   closeDb()
 })
@@ -195,11 +201,14 @@ function notifyStarted(): void {
     return
   }
   try {
+    const isMac = process.platform === 'darwin'
     const n = new Notification({
-      title: 'WorkThief 已在菜单栏',
-      body: app.isPackaged
-        ? '托盘已启动。左键翻页；右键菜单。无书时点标题选 TXT。'
-        : '开发模式：Dock 可见；左键翻页；右键菜单。无书 → 点标题选 TXT。'
+      title: isMac ? 'WorkThief 已在菜单栏' : 'WorkThief 已在系统托盘启动',
+      body: isMac
+        ? app.isPackaged
+          ? '托盘已启动。左键翻页；右键菜单。无书时点标题选 TXT。'
+          : '开发模式：Dock 可见；左键翻页；右键菜单。无书 → 点标题选 TXT。'
+        : '悬浮阅读条已就绪。左键/滚轮翻页，右键菜单，Ctrl+Alt+M 一键隐藏。'
     })
     n.show()
     console.log('[WorkThief] startup Notification shown')
@@ -293,10 +302,21 @@ function refreshContextMenu(): void {
         }
         refreshContextMenu()
       },
+      onResetBarPosition: () => {
+        try {
+          resetReaderBarPosition()
+        } catch (err) {
+          console.error('[WorkThief] resetReaderBarPosition failed:', err)
+        }
+      },
       onToggleOpenAtLogin: () => {
         try {
-          const current = app.getLoginItemSettings().openAtLogin
-          app.setLoginItemSettings({ openAtLogin: !current })
+          const opts =
+            process.platform === 'win32'
+              ? { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }
+              : undefined
+          const current = app.getLoginItemSettings(opts).openAtLogin
+          app.setLoginItemSettings({ openAtLogin: !current, ...opts })
         } catch (err) {
           console.error('[WorkThief] setLoginItemSettings failed:', err)
         }
@@ -320,7 +340,9 @@ function refreshContextMenu(): void {
       onQuit: () => app.quit()
     })
     trayMenu = menu
-    Menu.setApplicationMenu(menu)
+    if (process.platform === 'darwin') {
+      Menu.setApplicationMenu(menu)
+    }
     // Intentionally NOT tray.setContextMenu(menu) — left click must page like Thief.
   } catch (err) {
     console.error('[WorkThief] refreshContextMenu failed — last-resort Quit/Choose menu:', err)
@@ -335,7 +357,9 @@ function refreshContextMenu(): void {
         { label: '退出', click: () => app.quit() }
       ])
       trayMenu = fallback
-      Menu.setApplicationMenu(fallback)
+      if (process.platform === 'darwin') {
+        Menu.setApplicationMenu(fallback)
+      }
     } catch (fallbackErr) {
       console.error('[WorkThief] last-resort menu failed:', fallbackErr)
       trayMenu = null

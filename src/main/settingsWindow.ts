@@ -3,7 +3,12 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getSettings, updateSettings } from './db/settings'
-import { getState, reloadPagination, render } from './menuBar'
+import {
+  applyReaderBarSettings,
+  getState,
+  reloadPagination,
+  render
+} from './menuBar'
 import { getBook } from './db/books'
 import {
   applyShortcuts,
@@ -56,7 +61,9 @@ export function openSettingsWindow(): void {
 
   win = new BrowserWindow({
     width: 440,
-    height: 600,
+    height: process.platform === 'darwin' ? 600 : 710,
+    useContentSize: true,
+    autoHideMenuBar: true,
     resizable: false,
     minimizable: false,
     maximizable: false,
@@ -89,12 +96,25 @@ export function openSettingsWindow(): void {
   })
 }
 
-function getOpenAtLogin(): boolean {
+function loginItemOptions(): { path: string } | undefined {
+  if (process.platform === 'win32') {
+    return { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath }
+  }
+  return undefined
+}
+
+export function getOpenAtLogin(): boolean {
   try {
-    return app.getLoginItemSettings().openAtLogin
+    const opts = loginItemOptions()
+    return app.getLoginItemSettings(opts).openAtLogin
   } catch {
     return false
   }
+}
+
+export function setOpenAtLogin(enabled: boolean): void {
+  const opts = loginItemOptions()
+  app.setLoginItemSettings({ openAtLogin: enabled, ...opts })
 }
 
 function settingsPayload() {
@@ -102,10 +122,14 @@ function settingsPayload() {
   const state = getState()
   const book = state && state.bookId > 0 ? getBook(state.bookId) : null
   return {
+    isMac: process.platform === 'darwin',
     charsPerPage: s.charsPerPage,
     preferredEncoding: s.preferredEncoding,
     moyuText: s.moyuText,
     showPageNumber: s.showPageNumber,
+    barFontSize: s.barFontSize,
+    barBgOpacity: s.barBgOpacity,
+    barTextColor: s.barTextColor,
     openAtLogin: getOpenAtLogin(),
     novelPath: book?.filePath ?? '',
     novelTitle: book?.title ?? '',
@@ -146,25 +170,47 @@ export function wireSettingsIpc(): void {
         moyuText: string
         showPageNumber: boolean
         openAtLogin?: boolean
+        barFontSize?: number
+        barBgOpacity?: number
+        barTextColor?: string
       }
     ) => {
-      const prevEncoding = getSettings().preferredEncoding
+      const prev = getSettings()
       const patch: Partial<AppSettings> = {
         charsPerPage: Number(payload.charsPerPage),
         preferredEncoding: payload.preferredEncoding,
         moyuText: String(payload.moyuText ?? ''),
         showPageNumber: Boolean(payload.showPageNumber)
       }
+      if (payload.barFontSize !== undefined) {
+        patch.barFontSize = Number(payload.barFontSize)
+      }
+      if (payload.barBgOpacity !== undefined) {
+        patch.barBgOpacity = Number(payload.barBgOpacity)
+      }
+      if (payload.barTextColor !== undefined) {
+        patch.barTextColor = String(payload.barTextColor)
+      }
       const next = updateSettings(patch)
       if (typeof payload.openAtLogin === 'boolean') {
         try {
-          app.setLoginItemSettings({ openAtLogin: payload.openAtLogin })
+          setOpenAtLogin(payload.openAtLogin)
         } catch (err) {
           console.error('[WorkThief] setLoginItemSettings failed:', err)
         }
       }
       applyShortcuts()
-      await reloadPagination({ refreshChapters: next.preferredEncoding !== prevEncoding })
+      if (process.platform !== 'darwin') {
+        applyReaderBarSettings()
+      }
+      const needReload =
+        next.charsPerPage !== prev.charsPerPage ||
+        next.preferredEncoding !== prev.preferredEncoding ||
+        next.showPageNumber !== prev.showPageNumber ||
+        next.barFontSize !== prev.barFontSize
+      if (needReload) {
+        await reloadPagination({ refreshChapters: next.preferredEncoding !== prev.preferredEncoding })
+      }
       render()
       onSaved?.()
       return next

@@ -1,7 +1,7 @@
 import { BrowserWindow, globalShortcut, Notification, app } from 'electron'
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@shared/types'
 import { getSettings, updateSettings } from './db/settings'
-import { getTray, nextPage, prevPage, render, toggleHidden } from './menuBar'
+import { getTray, nextPage, prevPage, render, showTransientStatus, toggleHidden } from './menuBar'
 
 /**
  * Global hotkeys for the menu-bar reader (Thief-style defaults).
@@ -125,10 +125,14 @@ function notifyShortcutFailure(failures: string[]): void {
     console.warn('[WorkThief] shortcut register failed:', failures.join('; '))
     return
   }
+  const body =
+    process.platform === 'darwin'
+      ? `请打开「系统设置 → 隐私与安全性 → 辅助功能」允许本应用，然后重启。\n${failures.join('\n')}`
+      : `快捷键注册失败（可能与其他应用冲突），请在设置中更换组合键。\n${failures.join('\n')}`
   try {
     const n = new Notification({
       title: 'WorkThief 热键注册失败',
-      body: `请打开「系统设置 → 隐私与安全性 → 辅助功能」允许本应用，然后重启。\n${failures.join('\n')}`
+      body
     })
     n.show()
   } catch (err) {
@@ -180,14 +184,33 @@ export function formatShortcutCopy(settings?: {
   return `下一页 ${friendlyAccel(next)}　上一页 ${friendlyAccel(prev)}　Boss ${friendlyAccel(boss)}`
 }
 
-export function friendlyAccel(accel: string): string {
+export function friendlyAccel(
+  accel: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform === 'darwin') {
+    return accel
+      .replace(/CommandOrControl/gi, '⌘')
+      .replace(/Command/gi, '⌘')
+      .replace(/Control|Ctrl/gi, '⌃')
+      .replace(/Option|Alt/gi, '⌥')
+      .replace(/Shift/gi, '⇧')
+      .replace(/\+/g, '')
+  }
   return accel
-    .replace(/CommandOrControl/gi, process.platform === 'darwin' ? '⌘' : 'Ctrl')
-    .replace(/Command/gi, '⌘')
-    .replace(/Control|Ctrl/gi, '⌃')
-    .replace(/Option|Alt/gi, '⌥')
-    .replace(/Shift/gi, '⇧')
-    .replace(/\+/g, '')
+    .split('+')
+    .map((part) => {
+      const p = part.trim()
+      const lower = p.toLowerCase()
+      if (lower === 'commandorcontrol' || lower === 'cmdorctrl') return 'Ctrl'
+      if (lower === 'command' || lower === 'cmd') return 'Win'
+      if (lower === 'control' || lower === 'ctrl') return 'Ctrl'
+      if (lower === 'option' || lower === 'alt') return 'Alt'
+      if (lower === 'shift') return 'Shift'
+      return p
+    })
+    .filter(Boolean)
+    .join('+')
 }
 
 /** Canonical form for conflict checks. */
@@ -402,6 +425,10 @@ export function resetHotkeysToDefaults(): { ok: boolean; failures: string[] } {
 }
 
 function showWaitingHint(): void {
+  if (typeof showTransientStatus === 'function') {
+    showTransientStatus(WAITING_HINT)
+    return
+  }
   const tray = getTray()
   if (!tray) return
   try {
@@ -414,31 +441,58 @@ function showWaitingHint(): void {
 
 function openCaptureWindow(): void {
   closeCaptureWindow()
-  const win = new BrowserWindow({
-    width: 1,
-    height: 1,
-    x: 0,
-    y: 0,
-    show: false,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    alwaysOnTop: true,
-    focusable: true,
-    hasShadow: false,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true
-    }
-  })
+  const isMac = process.platform === 'darwin'
+  const win = isMac
+    ? new BrowserWindow({
+        width: 1,
+        height: 1,
+        x: 0,
+        y: 0,
+        show: false,
+        frame: false,
+        transparent: true,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        focusable: true,
+        hasShadow: false,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true
+        }
+      })
+    : new BrowserWindow({
+        width: 240,
+        height: 54,
+        center: true,
+        show: false,
+        frame: false,
+        transparent: false,
+        backgroundColor: '#1e1e1e',
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        focusable: true,
+        hasShadow: true,
+        webPreferences: {
+          nodeIntegration: false,
+          contextIsolation: true
+        }
+      })
   captureWin = win
 
-  void win.loadURL('data:text/html,<!doctype html><title>hotkey</title>')
+  const html = isMac
+    ? '<!doctype html><title>hotkey</title>'
+    : '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#1e1e1e;color:#f5f5f7;font:13px "Segoe UI","Microsoft YaHei UI",sans-serif;border:1px solid #3d3d40;box-sizing:border-box;user-select:none;}</style></head><body>请按下新快捷键（Esc 取消）</body></html>'
+  void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
 
   win.webContents.on('before-input-event', (event, input) => {
     if (!recordingBinding) return
@@ -454,13 +508,15 @@ function openCaptureWindow(): void {
 
   win.once('ready-to-show', () => {
     try {
-      if (process.platform === 'darwin') {
+      if (isMac) {
         app.focus({ steal: true })
       }
     } catch {
       // ignore
     }
-    win.setOpacity(0)
+    if (isMac) {
+      win.setOpacity(0)
+    }
     win.show()
     win.focus()
   })
@@ -562,13 +618,17 @@ function clearSuccessTipTimer(): void {
 
 function showSuccessTip(committed: string): void {
   const tip = `已设为 ${friendlyAccel(committed)}`
-  const tray = getTray()
-  if (tray) {
-    try {
-      tray.setTitle(tip)
-      tray.setToolTip(tip)
-    } catch {
-      // ignore
+  if (typeof showTransientStatus === 'function') {
+    showTransientStatus(tip)
+  } else {
+    const tray = getTray()
+    if (tray) {
+      try {
+        tray.setTitle(tip)
+        tray.setToolTip(tip)
+      } catch {
+        // ignore
+      }
     }
   }
   notifyTip('快捷键已更新', tip)

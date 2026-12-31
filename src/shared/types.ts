@@ -54,6 +54,17 @@ export interface AppSettings {
   showPageNumber: boolean
   /** How to decode TXT files. */
   preferredEncoding: PreferredEncoding
+  /** Windows floating reader bar position (null = default bottom-right). */
+  barX: number | null
+  barY: number | null
+  /** Windows floating reader bar width in px. */
+  barWidth: number
+  /** Windows floating reader bar font size in px. */
+  barFontSize: number
+  /** Windows floating reader bar background opacity (0..1). */
+  barBgOpacity: number
+  /** Windows floating reader bar text color (#rrggbb). */
+  barTextColor: string
 }
 
 /** Thief-style defaults. Chapter jump stays in the tray menu only. */
@@ -67,7 +78,13 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   charsPerPage: 80,
   moyuText: '工作中',
   showPageNumber: false,
-  preferredEncoding: 'auto'
+  preferredEncoding: 'auto',
+  barX: null,
+  barY: null,
+  barWidth: 420,
+  barFontSize: 13,
+  barBgOpacity: 0.65,
+  barTextColor: '#f2f2f7'
 }
 
 /** Old defaults that should auto-migrate to the Thief-style set. */

@@ -8,8 +8,14 @@ on:
 
 jobs:
   check:
-    name: Typecheck, Test & Build
-    runs-on: macos-15
+    name: Typecheck, Test & Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-15
+          - windows-latest
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository

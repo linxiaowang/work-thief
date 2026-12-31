@@ -38,7 +38,7 @@ function run(cmd, cmdArgs, opts = {}) {
     cwd: root,
     env: process.env,
     encoding: 'utf8',
-    shell: false,
+    shell: platform() === 'win32' && /\.(cmd|bat)$/i.test(cmd),
     ...opts
   })
   if (r.stdout?.trim()) process.stdout.write(r.stdout.endsWith('\n') ? r.stdout : r.stdout + '\n')
@@ -55,6 +55,10 @@ function which(bin) {
 }
 
 function pnpmOrNpx(binName) {
+  if (platform() === 'win32') {
+    const localCmd = join(root, 'node_modules', '.bin', `${binName}.cmd`)
+    if (existsSync(localCmd)) return localCmd
+  }
   const local = join(root, 'node_modules', '.bin', binName)
   if (existsSync(local)) return local
   return which(binName)
@@ -172,6 +176,17 @@ function sniffNativeArch(path) {
       if (machine === 62) return 'x86_64'
       if (machine === 183) return 'arm64'
       return `elf-machine-${machine}`
+    }
+    // PE/COFF (Windows .node DLL)
+    if (buf.length >= 0x40 && buf[0] === 0x4d && buf[1] === 0x5a) {
+      const peOffset = buf.readUInt32LE(0x3c)
+      if (peOffset + 6 <= buf.length && buf.toString('ascii', peOffset, peOffset + 4) === 'PE\0\0') {
+        const machine = buf.readUInt16LE(peOffset + 4)
+        if (machine === 0x8664) return 'x86_64'
+        if (machine === 0xaa64) return 'arm64'
+        if (machine === 0x014c) return 'x86'
+        return `pe-machine-${machine.toString(16)}`
+      }
     }
     return 'unknown'
   } catch {
