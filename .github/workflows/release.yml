@@ -21,6 +21,7 @@ jobs:
   build-mac:
     name: Build macOS (arm64 DMG)
     runs-on: macos-15
+    timeout-minutes: 20
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -99,6 +100,7 @@ jobs:
   build-win:
     name: Build Windows (x64 Setup & Portable)
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
