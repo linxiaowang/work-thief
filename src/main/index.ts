@@ -47,6 +47,12 @@ import {
   setSettingsSavedHandler,
   notifySettingsHotkeysChanged
 } from './settingsWindow'
+import {
+  checkForUpdates,
+  scheduleStartupUpdateCheck,
+  cancelStartupUpdateCheck,
+  setUpdateStateChangedHandler
+} from './updater'
 
 /**
  * WorkThief — menu-bar novel reader.
@@ -89,6 +95,7 @@ app.whenReady().then(async () => {
   try {
     wireSettingsIpc()
     setSettingsSavedHandler(() => refreshContextMenu())
+    setUpdateStateChangedHandler(() => refreshContextMenu())
     setHotkeysChangedHandler(() => {
       refreshContextMenu()
       notifySettingsHotkeysChanged()
@@ -120,6 +127,7 @@ app.whenReady().then(async () => {
       await pickInitialBook()
       applyShortcuts()
       refreshContextMenu()
+      scheduleStartupUpdateCheck()
     } catch (err) {
       console.error('[WorkThief] startup after tray failed:', err)
       notifyDbOrStartupFailure(err)
@@ -160,6 +168,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  cancelStartupUpdateCheck()
   stopAutoPage()
   stopDisguiseClock()
   flushPersistProgress()
@@ -337,6 +346,9 @@ function refreshContextMenu(): void {
           console.error('[WorkThief] resetHotkeysToDefaults failed:', err)
         }
         refreshContextMenu()
+      },
+      onCheckForUpdates: () => {
+        void checkForUpdates({ interactive: true })
       },
       onQuit: () => app.quit()
     })

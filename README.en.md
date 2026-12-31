@@ -52,7 +52,7 @@ Builds are **unsigned**. The OS may warn on first launch—the file is not corru
 - **Windows** (SmartScreen prompt):
   Click **More info → Run anyway**.
 
-Updates are manual via GitHub Releases (no in-app updater).
+Built-in updater: silently checks for new releases on startup or via **Check for updates…** in the right-click menu, verifies downloads against `SHA256SUMS.txt`, and supports one-click upgrade & restart on Windows (Installer & Portable) or opens the verified DMG on macOS.
 
 ---
 

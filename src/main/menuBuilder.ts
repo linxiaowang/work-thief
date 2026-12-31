@@ -13,6 +13,7 @@ import {
   type HotkeyBinding
 } from './shortcuts'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
+import { getUpdateStatus } from './updater'
 
 export interface ContextMenuCallbacks {
   onOpenSettings: () => void
@@ -29,6 +30,7 @@ export interface ContextMenuCallbacks {
   onToggleOpenAtLogin: () => void
   onRebindHotkey: (binding: HotkeyBinding) => void
   onResetHotkeys: () => void
+  onCheckForUpdates: () => void
   onQuit: () => void
 }
 
@@ -298,6 +300,24 @@ function buildFullContextMenu(cb: ContextMenuCallbacks): Menu {
     checked: getOpenAtLogin(),
     click: cb.onToggleOpenAtLogin
   })
+
+  const updateStatus = getUpdateStatus()
+  if (updateStatus.downloading) {
+    items.push({
+      label: `正在下载更新… (${updateStatus.progress}%)`,
+      enabled: false
+    })
+  } else if (updateStatus.available) {
+    items.push({
+      label: `发现新版本 ${updateStatus.available.tag} · 立即更新`,
+      click: cb.onCheckForUpdates
+    })
+  } else {
+    items.push({
+      label: '检查更新…',
+      click: cb.onCheckForUpdates
+    })
+  }
 
   items.push({ type: 'separator' })
   items.push({ label: appVersionLabel(), enabled: false })
