@@ -84,6 +84,53 @@ describe('detectChapters', () => {
     expect(ch2.startOffset).toBe(6)
     expect(text.slice(ch2.startOffset, ch2.startOffset + 3)).toBe('第二章')
   })
+
+  it('detects fullwidth-indented and section-prefixed headings', () => {
+    const text = [
+      '说明',
+      '\u3000\u3000正文 第一章 庄生梦蝶',
+      '正文内容。',
+      '\u3000\u3000最新章节 第二章 冲突',
+      '更多内容。',
+      '\u3000\u3000【正文】第三章 受冤',
+      '再多内容。',
+      '\u3000\u3000第一千二百三十五章 召见',
+      '末尾。'
+    ].join('\n')
+    const chapters = detectChapters(text)
+    expect(chapters.map((c) => c.title)).toEqual([
+      '第一章 庄生梦蝶',
+      '第二章 冲突',
+      '第三章 受冤',
+      '第一千二百三十五章 召见'
+    ])
+    for (const c of chapters) {
+      expect(text.startsWith(c.title, c.startOffset)).toBe(true)
+    }
+  })
+
+  it('detects scraped inline headings (</第X章 and 未完待续...第X章)', () => {
+    const text = [
+      '前言',
+      '话落，甩手一个耳光扇了过来。</第三章受冤',
+      '正文。',
+      '*(未完待续~^第四章亮技',
+      '尾声。'
+    ].join('\n')
+    const chapters = detectChapters(text)
+    expect(chapters.map((c) => c.title)).toEqual(['第三章受冤', '第四章亮技'])
+    for (const c of chapters) {
+      expect(text.startsWith(c.title, c.startOffset)).toBe(true)
+    }
+  })
+
+  it('does not treat long narrative lines containing 第一章 as a heading', () => {
+    const longLine =
+      '第一章' + '这是一段非常非常长的正文描述，绝对不应该被当成章节标题来识别。'.repeat(5)
+    const chapters = detectChapters(longLine)
+    expect(chapters).toHaveLength(1)
+    expect(chapters[0].startOffset).toBe(0)
+  })
 })
 
 describe('sliceChapters', () => {
